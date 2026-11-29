@@ -90,6 +90,17 @@ jobs:
           for n in ('ic_launcher.xml', 'ic_launcher_round.xml'):
               with open(f'{res}/mipmap-anydpi-v26/{n}', 'w') as f:
                   f.write(xml)
+          # The build script copies public/pwa-*.png over the Android launcher icons,
+          # so replace those too, otherwise the old icon wins.
+          os.makedirs('public', exist_ok=True)
+          def make(size, scale):
+              img = Image.new('RGBA', (size, size), (255, 255, 255, 255))
+              inner = int(size * scale)
+              img.paste(canvas.resize((inner, inner), Image.LANCZOS), ((size - inner) // 2, (size - inner) // 2))
+              return img.convert('RGB')
+          make(192, 0.82).save('public/pwa-192x192.png')
+          make(512, 0.82).save('public/pwa-512x512.png')
+          make(512, 0.62).save('public/pwa-maskable-512x512.png')
           print('App icon applied')
           PY
           else
