@@ -1281,7 +1281,7 @@ function MainApp() {
             }}
             className="text-lg sm:text-xl font-bold tracking-tight text-[#141A17] font-display whitespace-nowrap shrink-0"
           >
-            HamsterleyMTB
+            MTB Trails
           </a>
 
           {/* Zone 2: 4 concise single-line nav links */}
