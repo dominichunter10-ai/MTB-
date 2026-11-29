@@ -20,9 +20,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'HamsterleyMTB',
-          short_name: 'Hamsterley',
-          description: 'Offline-ready GPS mountain bike trail navigation, live hazard reporting, and real-time route difficulty ratings for Hamsterley Forest.',
+          name: 'MTB Trails',
+          short_name: 'MTB Trails',
+          description: 'Offline-ready GPS mountain bike trail navigation, live hazard reporting, and real-time route difficulty ratings for forest trails.',
           theme_color: '#141A17',
           background_color: '#F6F6F3',
           display: 'standalone',

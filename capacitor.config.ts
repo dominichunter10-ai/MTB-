@@ -1,6 +1,6 @@
 const config = {
   appId: 'com.hamsterleymtb.app',
-  appName: 'HamsterleyMTB',
+  appName: 'MTB Trails',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
