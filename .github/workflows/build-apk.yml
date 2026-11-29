@@ -49,6 +49,53 @@ jobs:
             echo "::warning::google-services.json not found, Google sign-in will not work"
           fi
 
+      - name: Apply app icon
+        continue-on-error: true
+        run: |
+          if [ -f icon-source.png ]; then
+            pip install pillow
+            python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          import os
+          res = 'android/app/src/main/res'
+          src = Image.open('icon-source.png').convert('RGBA')
+          side = max(src.size)
+          canvas = Image.new('RGBA', (side, side), (255, 255, 255, 255))
+          canvas.paste(src, ((side - src.width) // 2, (side - src.height) // 2), src)
+          legacy = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+          adaptive = {'mdpi': 108, 'hdpi': 162, 'xhdpi': 216, 'xxhdpi': 324, 'xxxhdpi': 432}
+          for d, size in legacy.items():
+              folder = f'{res}/mipmap-{d}'
+              os.makedirs(folder, exist_ok=True)
+              icon = canvas.resize((size, size), Image.LANCZOS)
+              icon.save(f'{folder}/ic_launcher.png')
+              mask = Image.new('L', (size, size), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+              rnd = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+              rnd.paste(icon, (0, 0), mask)
+              rnd.save(f'{folder}/ic_launcher_round.png')
+          for d, size in adaptive.items():
+              folder = f'{res}/mipmap-{d}'
+              os.makedirs(folder, exist_ok=True)
+              layer = Image.new('RGBA', (size, size), (255, 255, 255, 255))
+              inner = int(size * 0.62)
+              art = canvas.resize((inner, inner), Image.LANCZOS)
+              layer.paste(art, ((size - inner) // 2, (size - inner) // 2))
+              layer.save(f'{folder}/ic_launcher_foreground.png')
+          os.makedirs(f'{res}/values', exist_ok=True)
+          with open(f'{res}/values/ic_launcher_background.xml', 'w') as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FFFFFF</color>\n</resources>\n')
+          xml = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_background"/>\n    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n'
+          os.makedirs(f'{res}/mipmap-anydpi-v26', exist_ok=True)
+          for n in ('ic_launcher.xml', 'ic_launcher_round.xml'):
+              with open(f'{res}/mipmap-anydpi-v26/{n}', 'w') as f:
+                  f.write(xml)
+          print('App icon applied')
+          PY
+          else
+            echo "icon-source.png not found, keeping default icon"
+          fi
+
       - name: Build APK
         env:
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
