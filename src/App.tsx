@@ -63,11 +63,18 @@ import {
   compassDirection,
   computeLiveTrailRating,
   GRADE_META,
+  HAMSTERLEY_CENTER,
   HAMSTERLEY_TRAILS,
   HAZARD_TYPE_META,
   PIN_KIND_META,
   SURFACE_META,
 } from './data/hamsterleyTrails';
+import {
+  ACTIVE_FOREST,
+  ACTIVE_FOREST_ID,
+  FOREST_OPTIONS,
+  switchForest,
+} from './data/forestSelection';
 import { useGpsTracker } from './hooks/useGpsTracker';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -168,7 +175,7 @@ function formatTimeAgo(ms: number): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
-export default function App() {
+function MainApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('map');
   const [mapLayer, setMapLayer] = useState<MapLayerMode>(
     GOOGLE_MAPS_API_KEY ? 'terrain' : 'offline-topo'
@@ -600,6 +607,7 @@ export default function App() {
     const seen = new Set<string>();
     const combined: HazardReport[] = [];
     for (const h of [...localQueuedHazards, ...remoteHazards, ...BASELINE_HAZARD_REPORTS]) {
+      if (!HAMSTERLEY_TRAILS.some((t) => t.id === h.trailId)) continue;
       if (!seen.has(h.id)) {
         seen.add(h.id);
         combined.push(h);
@@ -612,6 +620,7 @@ export default function App() {
     const seen = new Set<string>();
     const combined: DifficultyVote[] = [];
     for (const v of [...localQueuedVotes, ...remoteVotes, ...BASELINE_DIFFICULTY_VOTES]) {
+      if (!HAMSTERLEY_TRAILS.some((t) => t.id === v.trailId)) continue;
       if (!seen.has(v.id)) {
         seen.add(v.id);
         combined.push(v);
@@ -629,6 +638,12 @@ export default function App() {
       ...remotePublicPins,
       ...BUILT_IN_DROP_IN_PINS,
     ]) {
+      if (
+        Math.abs(p.lat - HAMSTERLEY_CENTER.lat) > 0.3 ||
+        Math.abs(p.lng - HAMSTERLEY_CENTER.lng) > 0.45
+      ) {
+        continue;
+      }
       if (!seen.has(p.id)) {
         seen.add(p.id);
         combined.push(p);
@@ -1220,7 +1235,7 @@ export default function App() {
   const handleDownloadPack = async () => {
     const pack = await downloadOfflineForestPack();
     setOfflinePack(pack);
-    showToast('Hamsterley Offline Pack cached to device');
+    showToast(`${ACTIVE_FOREST.name} Offline Pack cached to device`);
   };
 
   const handleDeletePack = async () => {
@@ -1358,10 +1373,10 @@ export default function App() {
         <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold text-[#141A17] font-display text-balance">
-              Hamsterley Forest Trail & GPS Navigator
+              {ACTIVE_FOREST.name} Forest Trail & GPS Navigator
             </h1>
             <p className="text-sm text-[#525E57] mt-1">
-              County Durham · {HAMSTERLEY_TRAILS.length} official & off-piste routes · Live rider difficulty ratings & offline topo maps
+              {ACTIVE_FOREST.area} · {HAMSTERLEY_TRAILS.length} official & off-piste routes · Live rider difficulty ratings & offline topo maps
             </p>
           </div>
 
@@ -1569,7 +1584,7 @@ export default function App() {
                 <div className="bg-[#FAFBF9] border-b border-[#E5E8E3] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div
                     role="tablist"
-                    aria-label="Hamsterley main and off-piste trail lists"
+                    aria-label={`${ACTIVE_FOREST.name} main and off-piste trail lists`}
                     className="inline-flex items-center gap-1.5 p-1 bg-[#EAECE5] rounded-xl"
                   >
                     <button
@@ -1800,7 +1815,7 @@ export default function App() {
                       <div className="text-xs text-[#A3B1AA] font-mono tabular-nums">
                         {gps.position
                           ? `${gps.position.lat.toFixed(4)}° N, ${Math.abs(gps.position.lng).toFixed(4)}° W · ±${gps.position.accuracy}m`
-                          : 'Works 100% offline inside Hamsterley Forest'}
+                          : `Works 100% offline inside ${ACTIVE_FOREST.name} Forest`}
                       </div>
                     </div>
                   </div>
@@ -2210,7 +2225,7 @@ export default function App() {
             {filteredTrails.length === 0 ? (
               <div className="bg-white border border-[#DDE2DC] rounded-2xl p-8 text-center">
                 <p className="text-sm font-semibold text-[#141A17]">
-                  No Hamsterley trails match your current filters.
+                  No {ACTIVE_FOREST.name} trails match your current filters.
                 </p>
                 <button
                   type="button"
@@ -2345,7 +2360,7 @@ export default function App() {
                     Community Trail Hazards & Condition Reports
                   </h2>
                   <p className="text-xs text-[#525E57] mt-0.5">
-                    Confirm active hazards or mark fallen trees cleared to keep Hamsterley live ratings accurate.
+                    Confirm active hazards or mark fallen trees cleared to keep {ACTIVE_FOREST.name} live ratings accurate.
                   </p>
                 </div>
                 <button
@@ -2632,5 +2647,70 @@ export default function App() {
 
       <OfflineIndicator isOnline={isOnline} hasOfflinePack={!!offlinePack} />
     </div>
+  );
+}
+
+function ForestTabs() {
+  return (
+    <nav
+      aria-label="Choose forest"
+      className="relative z-40 bg-[#0B1F18] text-white"
+      style={{
+        paddingTop: 'max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px))',
+      }}
+    >
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex gap-2">
+        {FOREST_OPTIONS.map((forest) => {
+          const isActive = forest.id === ACTIVE_FOREST_ID;
+          return (
+            <button
+              key={forest.id}
+              type="button"
+              onClick={() => switchForest(forest.id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`flex-1 min-h-[44px] rounded-lg px-3 text-sm font-semibold cursor-pointer transition-colors ${
+                isActive
+                  ? 'bg-[#14B8A6] text-[#06231F]'
+                  : 'bg-white/10 text-white/85 hover:bg-white/20'
+              }`}
+            >
+              {forest.name}
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+}
+
+function NoTrailsYet() {
+  return (
+    <main className="min-h-[60vh] flex items-center justify-center px-6 text-center bg-[#F4F6F3]">
+      <div className="max-w-sm">
+        <h1 className="text-xl font-bold text-[#141A17]">{ACTIVE_FOREST.name} Forest</h1>
+        <p className="mt-3 text-sm text-[#4B5A51]">
+          No trails have been added for {ACTIVE_FOREST.name} yet. Once its trail file (GPX) is
+          added to the app, the routes will appear here.
+        </p>
+      </div>
+    </main>
+  );
+}
+
+export default function App() {
+  return (
+    <>
+      <ForestTabs />
+      {HAMSTERLEY_TRAILS.length > 0 && ACTIVE_FOREST_ID !== 'kielder' ? (
+        <MainApp />
+      ) : (
+        <NoTrailsYet />
+      )}
+      {ACTIVE_FOREST_ID === 'guisborough' && (
+        <p className="bg-[#F4F6F3] px-4 pt-2 pb-24 text-center text-xs text-[#4B5A51]">
+          Guisborough trail data © OpenStreetMap contributors (ODbL). Grades are estimates.
+        </p>
+      )}
+    </>
   );
 }
