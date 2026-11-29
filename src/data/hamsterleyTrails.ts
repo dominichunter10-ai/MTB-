@@ -10,13 +10,20 @@ import {
   Trail,
   TrailGrade,
 } from '../types/trail';
+import { ACTIVE_FOREST_ID } from './forestSelection';
+import {
+  GUISBOROUGH_BOUNDS,
+  GUISBOROUGH_CENTER,
+  GUISBOROUGH_PINS,
+  GUISBOROUGH_TRAILS,
+} from './guisboroughData';
 
-export const HAMSTERLEY_CENTER = {
+const HAMSTERLEY_CENTER_DATA = {
   lat: 54.666,
   lng: -1.908,
 };
 
-export const HAMSTERLEY_BOUNDS = {
+const HAMSTERLEY_BOUNDS_DATA = {
   minLat: 54.614,
   maxLat: 54.696,
   minLng: -1.998,
@@ -159,7 +166,7 @@ export interface ForestLandmark {
   note: string;
 }
 
-export const FOREST_LANDMARKS: ForestLandmark[] = [
+const HAMSTERLEY_LANDMARKS_DATA: ForestLandmark[] = [
   {
     id: 'visitor-centre',
     name: 'Visitor Centre & Trailhead',
@@ -253,7 +260,7 @@ export const FOREST_LANDMARKS: ForestLandmark[] = [
 ];
 
 // Full green forest canopy polygons calibrated to the Hamsterley Forest boundary
-export const HAMSTERLEY_WOODLAND_POLYGONS: { lat: number; lng: number }[][] = [
+const HAMSTERLEY_WOODLAND_DATA: { lat: number; lng: number }[][] = [
   [
     { lat: 54.677, lng: -1.968 },
     { lat: 54.684, lng: -1.946 },
@@ -270,7 +277,7 @@ export const HAMSTERLEY_WOODLAND_POLYGONS: { lat: number; lng: number }[][] = [
   ],
 ];
 
-export const BEDBURN_BECK_STREAM: GeoPoint[] = [
+const BEDBURN_BECK_STREAM_DATA: GeoPoint[] = [
   { lat: 54.6604, lng: -1.924, ele: 235 },
   { lat: 54.6629, lng: -1.9001, ele: 204 },
   { lat: 54.6675, lng: -1.8905, ele: 194 },
@@ -280,21 +287,21 @@ export const BEDBURN_BECK_STREAM: GeoPoint[] = [
   { lat: 54.6726, lng: -1.844, ele: 138 },
 ];
 
-export const SPURLSWOOD_BECK_STREAM: GeoPoint[] = [
+const SPURLSWOOD_BECK_STREAM_DATA: GeoPoint[] = [
   { lat: 54.647, lng: -1.936, ele: 265 },
   { lat: 54.655, lng: -1.922, ele: 236 },
   { lat: 54.659, lng: -1.912, ele: 222 },
   { lat: 54.6629, lng: -1.9001, ele: 204 },
 ];
 
-export const AYHOPE_BECK_STREAM: GeoPoint[] = [
+const AYHOPE_BECK_STREAM_DATA: GeoPoint[] = [
   { lat: 54.6865, lng: -1.904, ele: 344 },
   { lat: 54.6795, lng: -1.895, ele: 282 },
   { lat: 54.6728, lng: -1.884, ele: 215 },
   { lat: 54.6702, lng: -1.8764, ele: 180 },
 ];
 
-export const FOREST_DRIVE_ROAD: GeoPoint[] = [
+const FOREST_DRIVE_ROAD_DATA: GeoPoint[] = [
   { lat: 54.6732, lng: -1.85, ele: 145 },
   { lat: 54.672, lng: -1.856, ele: 152 },
   { lat: 54.6712, lng: -1.868, ele: 170 },
@@ -307,7 +314,7 @@ export const FOREST_DRIVE_ROAD: GeoPoint[] = [
 ];
 
 // Purple Forest Road gravel fire-road grid matching the Trailforks network layout
-export const FOREST_ROAD_NETWORK: GeoPoint[][] = [
+const FOREST_ROAD_NETWORK_DATA: GeoPoint[][] = [
   // West Forest Perimeter Loop (Forest Road west & north-west)
   [
     { lat: 54.668, lng: -1.958, ele: 304 },
@@ -350,7 +357,7 @@ export const FOREST_ROAD_NETWORK: GeoPoint[][] = [
   ],
 ];
 
-export const HAMSTERLEY_TRAILS: Trail[] = [
+const HAMSTERLEY_TRAILS_DATA: Trail[] = [
   {
     id: 'green-beckside-family',
     name: 'Forest Drive & Beckside Loop',
@@ -3268,7 +3275,7 @@ export const HAMSTERLEY_TRAILS: Trail[] = [
 
 // Built-in trailhead & drop-in pins covering every key track
 const PIN_BASE_TIME = 1732300000000;
-export const BUILT_IN_DROP_IN_PINS: NavPin[] = [
+const BUILT_IN_DROP_IN_PINS_DATA: NavPin[] = [
   {
     id: 'builtin-kline-drop',
     authorId: 'trail-crew',
@@ -4222,7 +4229,7 @@ export const BUILT_IN_DROP_IN_PINS: NavPin[] = [
 
 // Baseline Hamsterley Forest survey conditions aligned to accurate forest coords
 const NOW = Date.now();
-export const BASELINE_HAZARD_REPORTS: HazardReport[] = [
+const BASELINE_HAZARD_REPORTS_DATA: HazardReport[] = [
   {
     id: 'baseline-windblow-transmission',
     authorId: 'trail-crew',
@@ -4297,7 +4304,7 @@ export const BASELINE_HAZARD_REPORTS: HazardReport[] = [
   },
 ];
 
-export const BASELINE_DIFFICULTY_VOTES: DifficultyVote[] = [
+const BASELINE_DIFFICULTY_VOTES_DATA: DifficultyVote[] = [
   {
     id: 'baseline-vote-1',
     authorId: 'trail-crew',
@@ -4335,6 +4342,39 @@ export const BASELINE_DIFFICULTY_VOTES: DifficultyVote[] = [
     isBaseline: true,
   },
 ];
+
+// The app shows one forest at a time. These exports keep their original names so every
+// screen keeps working, but they hold the data of the forest chosen in the forest tabs.
+const SHOW_GUISBOROUGH = ACTIVE_FOREST_ID === 'guisborough';
+
+export const HAMSTERLEY_CENTER: { lat: number; lng: number } = SHOW_GUISBOROUGH
+  ? GUISBOROUGH_CENTER
+  : HAMSTERLEY_CENTER_DATA;
+export const HAMSTERLEY_BOUNDS: {
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+} = SHOW_GUISBOROUGH ? GUISBOROUGH_BOUNDS : HAMSTERLEY_BOUNDS_DATA;
+export const FOREST_LANDMARKS: ForestLandmark[] = SHOW_GUISBOROUGH ? [] : HAMSTERLEY_LANDMARKS_DATA;
+export const HAMSTERLEY_WOODLAND_POLYGONS: { lat: number; lng: number }[][] = SHOW_GUISBOROUGH
+  ? []
+  : HAMSTERLEY_WOODLAND_DATA;
+export const BEDBURN_BECK_STREAM: GeoPoint[] = SHOW_GUISBOROUGH ? [] : BEDBURN_BECK_STREAM_DATA;
+export const SPURLSWOOD_BECK_STREAM: GeoPoint[] = SHOW_GUISBOROUGH ? [] : SPURLSWOOD_BECK_STREAM_DATA;
+export const AYHOPE_BECK_STREAM: GeoPoint[] = SHOW_GUISBOROUGH ? [] : AYHOPE_BECK_STREAM_DATA;
+export const FOREST_DRIVE_ROAD: GeoPoint[] = SHOW_GUISBOROUGH ? [] : FOREST_DRIVE_ROAD_DATA;
+export const FOREST_ROAD_NETWORK: GeoPoint[][] = SHOW_GUISBOROUGH ? [] : FOREST_ROAD_NETWORK_DATA;
+export const HAMSTERLEY_TRAILS: Trail[] = SHOW_GUISBOROUGH ? GUISBOROUGH_TRAILS : HAMSTERLEY_TRAILS_DATA;
+export const BUILT_IN_DROP_IN_PINS: NavPin[] = SHOW_GUISBOROUGH
+  ? GUISBOROUGH_PINS
+  : BUILT_IN_DROP_IN_PINS_DATA;
+export const BASELINE_HAZARD_REPORTS: HazardReport[] = SHOW_GUISBOROUGH
+  ? []
+  : BASELINE_HAZARD_REPORTS_DATA;
+export const BASELINE_DIFFICULTY_VOTES: DifficultyVote[] = SHOW_GUISBOROUGH
+  ? []
+  : BASELINE_DIFFICULTY_VOTES_DATA;
 
 export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371;
