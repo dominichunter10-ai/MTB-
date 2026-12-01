@@ -4,7 +4,8 @@ export type TrailGrade =
   | 'red'
   | 'black'
   | 'double-black'
-  | 'orange';
+  | 'orange'
+  | 'yellow';
 
 export type TrailCategory = 'official' | 'off-piste';
 
