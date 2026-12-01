@@ -51,6 +51,7 @@ export const TrailColourLegend: React.FC<{
     'black',
     'double-black',
     'orange',
+    'yellow',
   ];
 
   return (
@@ -69,7 +70,7 @@ export const TrailColourLegend: React.FC<{
           </button>
         )}
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
         {orderedGrades.map((g) => {
           const meta = GRADE_META[g];
           const selected = activeGrade === g;
@@ -94,7 +95,7 @@ export const TrailColourLegend: React.FC<{
                   {meta.shortLabel}
                 </span>
                 <span className="block text-[11px] text-[#525E57] truncate">
-                  {g === 'double-black' ? 'Off-Piste Pro' : g === 'orange' ? 'Jump Park' : g.charAt(0).toUpperCase() + g.slice(1)}
+                  {g === 'double-black' ? 'Off-Piste Pro' : g === 'orange' ? 'Jump Park' : g === 'yellow' ? 'Ungraded' : g.charAt(0).toUpperCase() + g.slice(1)}
                 </span>
               </span>
             </button>
