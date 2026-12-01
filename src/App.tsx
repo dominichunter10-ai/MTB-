@@ -150,6 +150,89 @@ async function startGoogleSignIn(): Promise<void> {
   await signInWithCredential(auth, await getNativeGoogleCredential());
 }
 
+function TrailSearchOverlay({
+  onClose,
+  onPick,
+}: {
+  onClose: () => void;
+  onPick: (trail: Trail) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matches = q
+      ? HAMSTERLEY_TRAILS.filter((t) => `${t.name} ${t.sector}`.toLowerCase().includes(q))
+      : HAMSTERLEY_TRAILS;
+    return [...matches].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 40);
+  }, [query]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/40"
+      role="dialog"
+      aria-label="Search trails"
+      onClick={onClose}
+    >
+      <div
+        className="ml-14 lg:ml-0 bg-white rounded-br-2xl shadow-lg p-3 max-h-[85vh] flex flex-col"
+        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#525E57] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={`Search ${ACTIVE_FOREST.name} trails by name…`}
+              aria-label="Search trails by name"
+              className="w-full min-h-[44px] pl-10 pr-3 rounded-xl border border-[#DDE2DC] text-sm text-[#141A17] focus:outline-none focus:border-[#14B8A6]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] px-3 rounded-xl border border-[#DDE2DC] text-xs font-semibold text-[#141A17] cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+        <ul className="mt-2 overflow-y-auto space-y-1.5">
+          {results.length === 0 ? (
+            <li className="px-1 py-3 text-xs text-[#525E57]">
+              No {ACTIVE_FOREST.name} trails match "{query}".
+            </li>
+          ) : (
+            results.map((trail) => (
+              <li key={trail.id}>
+                <button
+                  type="button"
+                  onClick={() => onPick(trail)}
+                  className="w-full min-h-[48px] px-3 py-2 rounded-lg bg-[#FAFBF9] border border-[#E5E8E3] text-left flex items-center justify-between gap-2 cursor-pointer hover:bg-[#F1F2ED]"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      aria-hidden="true"
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: GRADE_META[trail.grade].color }}
+                    />
+                    <span className="text-sm font-semibold text-[#141A17] truncate">{trail.name}</span>
+                  </span>
+                  <span className="text-[11px] text-[#525E57] whitespace-nowrap">
+                    {trail.category === 'off-piste' ? 'Off-piste' : 'Main'} · {trail.distanceKm} km
+                  </span>
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 interface NearbyTrail {
   trail: Trail;
   distanceM: number;
@@ -398,6 +481,7 @@ function MainApp() {
   const [categoryFilter, setCategoryFilter] = useState<'all' | TrailCategory>('all');
   const [gradeFilter, setGradeFilter] = useState<TrailGrade | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedTrailId, setSelectedTrailId] = useState<string>(
     'red-hamsterley-classic'
   );
@@ -1313,6 +1397,15 @@ function MainApp() {
     showToast(`Compass locked to ${pin.name}`);
   };
 
+  const handlePickSearchResult = (trail: Trail) => {
+    setSelectedTrailId(trail.id);
+    setIsTrailFocused(true);
+    setFitTrailTrigger((c) => c + 1);
+    setActiveTab('map');
+    setSearchOpen(false);
+    showToast(`Showing ${trail.name}`);
+  };
+
   const handleDropIntoTrail = (trail: Trail, point: { lat: number; lng: number }) => {
     setActiveNavTarget({
       id: `drop-${trail.id}`,
@@ -1796,6 +1889,19 @@ function MainApp() {
 
               {/* Bottom-of-Map Trail Browser: Main Trails vs Off-Piste Tabs */}
               <div className="bg-white border border-[#DDE2DC] rounded-2xl overflow-hidden">
+                <div className="px-3 pt-3">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-[#525E57] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={`Search ${ACTIVE_FOREST.name} trails by name…`}
+                      aria-label="Search trails by name"
+                      className="w-full min-h-[44px] pl-10 pr-3 rounded-xl border border-[#DDE2DC] text-sm text-[#141A17] focus:outline-none focus:border-[#14B8A6]"
+                    />
+                  </div>
+                </div>
                 <div className="bg-[#FAFBF9] border-b border-[#E5E8E3] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div
                     role="tablist"
@@ -2433,7 +2539,7 @@ function MainApp() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search Ant & Dec, Clown Shoes, Two Wheels, Honey Badger…"
+                  placeholder={`Search ${ACTIVE_FOREST.name} trails by name…`}
                   className="w-full min-h-[44px] pl-10 pr-3 rounded-xl border border-[#DDE2DC] text-sm text-[#141A17] focus:outline-none focus:border-[#141A17]"
                 />
               </div>
@@ -2815,6 +2921,15 @@ function MainApp() {
         aria-label="Mobile Navigation"
         className="lg:hidden fixed left-0 top-1/2 -translate-y-1/2 z-30 w-14 rounded-r-2xl bg-white/95 backdrop-blur-md border border-l-0 border-[#DDE2DC] shadow-md flex flex-col py-1"
       >
+        <button
+          type="button"
+          onClick={() => setSearchOpen(true)}
+          aria-label="Search trails"
+          className="min-h-[56px] w-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer text-[#525E57]"
+        >
+          <Search className="w-5 h-5" />
+          <span>Search</span>
+        </button>
         {(
           [
             { id: 'map', label: 'Map', icon: MapIcon },
@@ -2840,6 +2955,10 @@ function MainApp() {
           );
         })}
       </nav>
+
+      {searchOpen && (
+        <TrailSearchOverlay onClose={() => setSearchOpen(false)} onPick={handlePickSearchResult} />
+      )}
 
       {/* Report Hazard & Live Difficulty Modal */}
       <ReportHazardModal
