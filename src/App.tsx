@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteUser,
   GoogleAuthProvider,
@@ -12,6 +12,8 @@ import {
 } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import {
   collection,
   deleteDoc,
@@ -65,6 +67,7 @@ import {
   GRADE_META,
   HAMSTERLEY_CENTER,
   HAMSTERLEY_TRAILS,
+  IMPORTED_TRAIL_COUNT,
   HAZARD_TYPE_META,
   PIN_KIND_META,
   SURFACE_META,
@@ -72,7 +75,10 @@ import {
 import {
   ACTIVE_FOREST,
   ACTIVE_FOREST_ID,
+  ACTIVE_FOREST_IS_CUSTOM,
   FOREST_OPTIONS,
+  addForest,
+  deleteActiveForest,
   switchForest,
 } from './data/forestSelection';
 import { useGpsTracker } from './hooks/useGpsTracker';
@@ -103,7 +109,8 @@ import {
   readCachedRides,
   removePendingSync,
 } from './lib/offlineStorage';
-import { downloadTrailGpx } from './lib/gpxExport';
+import { buildTrailGpx, downloadTrailGpx } from './lib/gpxExport';
+import { clearImportedTrails, importGpxFiles } from './data/importedTrails';
 import {
   DifficultyVote,
   HazardReport,
@@ -111,6 +118,7 @@ import {
   NavTarget,
   RideLog,
   RiderSkillLevel,
+  Trail,
   TrailCategory,
   TrailGrade,
 } from './types/trail';
@@ -140,6 +148,198 @@ async function startGoogleSignIn(): Promise<void> {
     return;
   }
   await signInWithCredential(auth, await getNativeGoogleCredential());
+}
+
+interface NearbyTrail {
+  trail: Trail;
+  distanceM: number;
+  point: { lat: number; lng: number };
+}
+
+// Trails within a few hundred metres of the rider, so they can drop into one from the trail they are on.
+function findNearbyTrails(
+  position: { lat: number; lng: number },
+  excludeId: string,
+  radiusM = 500
+): NearbyTrail[] {
+  const mPerDegLat = 110574;
+  const mPerDegLng = 111320 * Math.cos((position.lat * Math.PI) / 180);
+  const results: NearbyTrail[] = [];
+  for (const trail of HAMSTERLEY_TRAILS) {
+    if (trail.id === excludeId) continue;
+    const pts = trail.coordinates;
+    if (pts.length === 0) continue;
+    let best = Infinity;
+    let bestPoint = { lat: pts[0].lat, lng: pts[0].lng };
+    for (let i = 0; i < pts.length; i++) {
+      const ax = (pts[i].lng - position.lng) * mPerDegLng;
+      const ay = (pts[i].lat - position.lat) * mPerDegLat;
+      let px = ax;
+      let py = ay;
+      let lat = pts[i].lat;
+      let lng = pts[i].lng;
+      if (i < pts.length - 1) {
+        const bx = (pts[i + 1].lng - position.lng) * mPerDegLng;
+        const by = (pts[i + 1].lat - position.lat) * mPerDegLat;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2));
+        px = ax + t * dx;
+        py = ay + t * dy;
+        lat = pts[i].lat + t * (pts[i + 1].lat - pts[i].lat);
+        lng = pts[i].lng + t * (pts[i + 1].lng - pts[i].lng);
+      }
+      const d = Math.hypot(px, py);
+      if (d < best) {
+        best = d;
+        bestPoint = { lat, lng };
+      }
+    }
+    if (best <= radiusM) {
+      results.push({ trail, distanceM: Math.round(best), point: bestPoint });
+    }
+  }
+  return results.sort((a, b) => a.distanceM - b.distanceM).slice(0, 6);
+}
+
+function NearbyTrailsPanel({
+  position,
+  currentTrailId,
+  onGo,
+}: {
+  position: { lat: number; lng: number } | null;
+  currentTrailId: string;
+  onGo: (trail: Trail, point: { lat: number; lng: number }) => void;
+}) {
+  const nearby = useMemo(
+    () => (position ? findNearbyTrails(position, currentTrailId) : []),
+    [position, currentTrailId]
+  );
+  return (
+    <div className="rounded-xl border border-[#DDE2DC] bg-[#FAFBF9] p-3">
+      <div className="text-xs font-semibold text-[#141A17] mb-2">Trails near you</div>
+      {!position ? (
+        <p className="text-xs text-[#525E57]">Switch on GPS to see trails you can drop into nearby.</p>
+      ) : nearby.length === 0 ? (
+        <p className="text-xs text-[#525E57]">No other trails within 500 m.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {nearby.map(({ trail, distanceM, point }) => (
+            <li key={trail.id}>
+              <button
+                type="button"
+                onClick={() => onGo(trail, point)}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-white border border-[#DDE2DC] text-left flex items-center justify-between gap-2 cursor-pointer hover:bg-[#F1F2ED]"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: GRADE_META[trail.grade].color }}
+                  />
+                  <span className="text-xs font-semibold text-[#141A17] truncate">{trail.name}</span>
+                </span>
+                <span className="text-[11px] text-[#525E57] whitespace-nowrap">{distanceM} m · Go</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ImportGpxButton() {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const files = Array.from(input.files ?? []) as File[];
+    if (files.length === 0) return;
+    setBusy(true);
+    try {
+      const count = await importGpxFiles(files, ACTIVE_FOREST_ID, HAMSTERLEY_TRAILS);
+      if (count > 0) {
+        setMessage(`Imported ${count} trail${count === 1 ? '' : 's'}. Reloading…`);
+        window.setTimeout(() => window.location.reload(), 900);
+      } else {
+        setMessage('No tracks found in that file.');
+      }
+    } catch {
+      setMessage('Could not read that file. Try a different GPX.');
+    } finally {
+      setBusy(false);
+      input.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <input ref={inputRef} type="file" multiple className="hidden" onChange={handleFiles} />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => inputRef.current?.click()}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#141A17] text-white text-xs font-semibold cursor-pointer hover:bg-[#232D28] disabled:opacity-60"
+        >
+          {busy ? 'Importing…' : 'Import GPX files'}
+        </button>
+        {ACTIVE_FOREST_IS_CUSTOM && (
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm(`Delete the ${ACTIVE_FOREST.name} tab and its imported trails?`)) {
+                deleteActiveForest();
+              }
+            }}
+            className="min-h-[44px] px-3 py-2 rounded-xl border border-[#DDE2DC] bg-white text-xs font-semibold text-[#141A17] cursor-pointer"
+          >
+            Delete this forest
+          </button>
+        )}
+        {IMPORTED_TRAIL_COUNT > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm('Remove all trails you imported for this forest?')) {
+                clearImportedTrails(ACTIVE_FOREST_ID);
+                window.location.reload();
+              }
+            }}
+            className="min-h-[44px] px-3 py-2 rounded-xl border border-[#DDE2DC] bg-white text-xs font-semibold text-[#141A17] cursor-pointer"
+          >
+            Remove my imports ({IMPORTED_TRAIL_COUNT})
+          </button>
+        )}
+      </div>
+      {message && <p className="text-xs text-[#525E57]">{message}</p>}
+    </div>
+  );
+}
+
+// Sends a trail as a GPX file to another app (for example Bosch eBike Flow) through the share sheet.
+async function sendTrailToBikeApp(trail: Trail): Promise<string> {
+  if (!Capacitor.isNativePlatform()) {
+    return downloadTrailGpx(trail);
+  }
+  const fileName = `${trail.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'trail'}.gpx`;
+  const written = await Filesystem.writeFile({
+    path: fileName,
+    data: buildTrailGpx(trail),
+    directory: Directory.Cache,
+    encoding: Encoding.UTF8,
+  });
+  await Share.share({
+    title: trail.name,
+    text: `${trail.name} route`,
+    url: written.uri,
+    dialogTitle: 'Share route (GPX)',
+  });
+  return fileName;
 }
 
 // Opens Google Maps (app or browser) with turn-by-turn driving directions.
@@ -1111,6 +1311,21 @@ function MainApp() {
       setFitTrailTrigger((c) => c + 1);
     }
     showToast(`Compass locked to ${pin.name}`);
+  };
+
+  const handleDropIntoTrail = (trail: Trail, point: { lat: number; lng: number }) => {
+    setActiveNavTarget({
+      id: `drop-${trail.id}`,
+      name: `${trail.name} (nearest point)`,
+      kind: 'drop_in',
+      lat: point.lat,
+      lng: point.lng,
+      trailId: trail.id,
+    });
+    setSelectedTrailId(trail.id);
+    setIsTrailFocused(true);
+    setFitTrailTrigger((c) => c + 1);
+    showToast(`Heading to ${trail.name}`);
   };
 
   // Atomic Confirm Hazard Vote
@@ -2178,6 +2393,30 @@ function MainApp() {
                   <Download className="w-3.5 h-3.5 text-[#0F766E]" />
                   Export GPX Route (.gpx)
                 </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const file = await sendTrailToBikeApp(selectedTrail);
+                      showToast(
+                        Capacitor.isNativePlatform()
+                          ? `Save or share ${file}, then import it in eBike Connect`
+                          : `Saved ${file}`
+                      );
+                    } catch {
+                      showToast('Could not share the route');
+                    }
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[#DDE2DC] bg-[#FAFBF9] text-xs font-semibold text-[#141A17] flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#F1F2ED]"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-[#0F766E]" />
+                  Share route for Kiox (GPX)
+                </button>
+                <NearbyTrailsPanel
+                  position={gps.position}
+                  currentTrailId={selectedTrail.id}
+                  onGo={handleDropIntoTrail}
+                />
               </div>
             </aside>
           </div>
@@ -2186,6 +2425,7 @@ function MainApp() {
         {/* TAB 2: TRAIL DIRECTORY (OFFICIAL + OFF-PISTE) */}
         {activeTab === 'trails' && (
           <section className="space-y-4">
+            <ImportGpxButton />
             <div className="bg-white border border-[#DDE2DC] rounded-2xl p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-[#525E57] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -2573,7 +2813,7 @@ function MainApp() {
       {/* Mobile Bottom Thumb-Zone Tab Bar (< lg) — compact height */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#DDE2DC] grid grid-cols-4 h-16"
+        className="lg:hidden fixed left-0 top-1/2 -translate-y-1/2 z-30 w-14 rounded-r-2xl bg-white/95 backdrop-blur-md border border-l-0 border-[#DDE2DC] shadow-md flex flex-col py-1"
       >
         {(
           [
@@ -2590,7 +2830,7 @@ function MainApp() {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer ${
+              className={`min-h-[56px] w-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
                 active ? 'text-[#D94E1F]' : 'text-[#525E57]'
               }`}
             >
@@ -2608,7 +2848,7 @@ function MainApp() {
         defaultTrailId={selectedTrail.id}
         gpsPosition={gps.position}
         pickedCoords={pickedCoords}
-        isOnline={isOnline}
+        isOnline={isOnline && !!user}
         isAuthenticated={!!user}
         onClose={() => {
           setReportModalOpen(false);
@@ -2630,7 +2870,7 @@ function MainApp() {
         defaultTrailId={selectedTrail.id}
         initialCoords={pickedPinCoords}
         gpsPosition={gps.position}
-        isOnline={isOnline}
+        isOnline={isOnline && !!user}
         isAuthenticated={!!user}
         onClose={() => {
           setNavPinModalOpen(false);
@@ -2659,7 +2899,7 @@ function ForestTabs() {
         paddingTop: 'max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px))',
       }}
     >
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex gap-2">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex gap-2 overflow-x-auto">
         {FOREST_OPTIONS.map((forest) => {
           const isActive = forest.id === ACTIVE_FOREST_ID;
           return (
@@ -2668,7 +2908,7 @@ function ForestTabs() {
               type="button"
               onClick={() => switchForest(forest.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex-1 min-h-[44px] rounded-lg px-3 text-sm font-semibold cursor-pointer transition-colors ${
+              className={`flex-1 min-w-[104px] shrink-0 min-h-[44px] rounded-lg px-3 text-sm font-semibold cursor-pointer transition-colors ${
                 isActive
                   ? 'bg-[#14B8A6] text-[#06231F]'
                   : 'bg-white/10 text-white/85 hover:bg-white/20'
@@ -2678,6 +2918,17 @@ function ForestTabs() {
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-label="Add a forest"
+          onClick={() => {
+            const name = window.prompt('Name of the forest you want to add (for example Dalby Forest):');
+            if (name && name.trim()) addForest(name);
+          }}
+          className="min-h-[44px] min-w-[44px] shrink-0 rounded-lg bg-white/10 text-lg font-semibold text-white/85 cursor-pointer hover:bg-white/20"
+        >
+          +
+        </button>
       </div>
     </nav>
   );
@@ -2686,12 +2937,15 @@ function ForestTabs() {
 function NoTrailsYet() {
   return (
     <main className="min-h-[60vh] flex items-center justify-center px-6 text-center bg-[#F4F6F3]">
-      <div className="max-w-sm">
+      <div className="max-w-sm space-y-4">
         <h1 className="text-xl font-bold text-[#141A17]">{ACTIVE_FOREST.name} Forest</h1>
-        <p className="mt-3 text-sm text-[#4B5A51]">
-          No trails have been added for {ACTIVE_FOREST.name} yet. Once its trail file (GPX) is
-          added to the app, the routes will appear here.
+        <p className="text-sm text-[#4B5A51]">
+          No trails have been added for {ACTIVE_FOREST.name} yet. Import a GPX file and the
+          trails will appear here.
         </p>
+        <div className="flex justify-center">
+          <ImportGpxButton />
+        </div>
       </div>
     </main>
   );
@@ -2701,14 +2955,21 @@ export default function App() {
   return (
     <>
       <ForestTabs />
-      {HAMSTERLEY_TRAILS.length > 0 && ACTIVE_FOREST_ID !== 'kielder' ? (
-        <MainApp />
+      {HAMSTERLEY_TRAILS.length > 0 ? (
+        <div className="pl-14 lg:pl-0">
+          <MainApp />
+        </div>
       ) : (
         <NoTrailsYet />
       )}
-      {ACTIVE_FOREST_ID === 'guisborough' && (
-        <p className="bg-[#F4F6F3] px-4 pt-2 pb-24 text-center text-xs text-[#4B5A51]">
-          Guisborough trail data © OpenStreetMap contributors (ODbL). Grades are estimates.
+      {(ACTIVE_FOREST_ID === 'guisborough' || IMPORTED_TRAIL_COUNT > 0) && (
+        <p className="bg-[#F4F6F3] pl-14 lg:pl-4 pr-4 pt-2 pb-8 text-center text-xs text-[#4B5A51]">
+          {ACTIVE_FOREST_ID === 'guisborough'
+            ? 'Guisborough route data © OpenStreetMap contributors (ODbL). Grades are estimates. '
+            : ''}
+          {IMPORTED_TRAIL_COUNT > 0
+            ? 'Imported trail lines come from your own GPX files (for example Trailforks, personal use only).'
+            : ''}
         </p>
       )}
     </>
