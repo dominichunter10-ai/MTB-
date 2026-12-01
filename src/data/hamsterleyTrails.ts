@@ -17,6 +17,12 @@ import {
   GUISBOROUGH_PINS,
   GUISBOROUGH_TRAILS,
 } from './guisboroughData';
+import {
+  extentOf,
+  loadImportedTrails,
+  mergeImportedPins,
+  mergeImportedTrails,
+} from './importedTrails';
 
 const HAMSTERLEY_CENTER_DATA = {
   lat: 54.666,
@@ -132,6 +138,16 @@ export const GRADE_META: Record<
     border: '#F97316',
     textOnColor: '#FFFFFF',
     order: 6,
+  },
+  yellow: {
+    label: 'Yellow — Off-Piste',
+    shortLabel: 'Off-Piste',
+    audience: 'Unofficial or ungraded trails, ride with care',
+    color: '#EAB308',
+    bgSoft: '#FEF9C3',
+    border: '#CA8A04',
+    textOnColor: '#141A17',
+    order: 7,
   },
 };
 
@@ -4344,37 +4360,65 @@ const BASELINE_DIFFICULTY_VOTES_DATA: DifficultyVote[] = [
 ];
 
 // The app shows one forest at a time. These exports keep their original names so every
-// screen keeps working, but they hold the data of the forest chosen in the forest tabs.
+// screen keeps working, but they hold the data of the forest chosen in the forest tabs,
+// plus any trails imported from GPX files on this device.
 const SHOW_GUISBOROUGH = ACTIVE_FOREST_ID === 'guisborough';
+const IS_HAMSTERLEY = ACTIVE_FOREST_ID === 'hamsterley';
+
+// Guisborough's off-piste routes have no known grade, so they show in yellow rather than a grade colour.
+const GUISBOROUGH_TRAILS_COLOURED: Trail[] = GUISBOROUGH_TRAILS.map((t) =>
+  t.category === 'off-piste' ? { ...t, grade: 'yellow' as const, gradeLabel: 'Off-Piste' } : t
+);
+
+const BASE_TRAILS: Trail[] = SHOW_GUISBOROUGH
+  ? GUISBOROUGH_TRAILS_COLOURED
+  : IS_HAMSTERLEY
+    ? HAMSTERLEY_TRAILS_DATA
+    : [];
+const IMPORTED_TRAILS: Trail[] = loadImportedTrails(ACTIVE_FOREST_ID);
+export const IMPORTED_TRAIL_COUNT = IMPORTED_TRAILS.length;
+export const HAMSTERLEY_TRAILS: Trail[] = mergeImportedTrails(BASE_TRAILS, IMPORTED_TRAILS);
+
+const BASE_PINS: NavPin[] = SHOW_GUISBOROUGH
+  ? GUISBOROUGH_PINS
+  : IS_HAMSTERLEY
+    ? BUILT_IN_DROP_IN_PINS_DATA
+    : [];
+export const BUILT_IN_DROP_IN_PINS: NavPin[] = mergeImportedPins(BASE_PINS, IMPORTED_TRAILS);
+
+// Forests without built-in data (Kielder) take their map area from the imported trails.
+const OTHER_EXTENT = !SHOW_GUISBOROUGH && !IS_HAMSTERLEY ? extentOf(HAMSTERLEY_TRAILS) : null;
 
 export const HAMSTERLEY_CENTER: { lat: number; lng: number } = SHOW_GUISBOROUGH
   ? GUISBOROUGH_CENTER
-  : HAMSTERLEY_CENTER_DATA;
+  : OTHER_EXTENT
+    ? OTHER_EXTENT.center
+    : HAMSTERLEY_CENTER_DATA;
 export const HAMSTERLEY_BOUNDS: {
   minLat: number;
   maxLat: number;
   minLng: number;
   maxLng: number;
-} = SHOW_GUISBOROUGH ? GUISBOROUGH_BOUNDS : HAMSTERLEY_BOUNDS_DATA;
-export const FOREST_LANDMARKS: ForestLandmark[] = SHOW_GUISBOROUGH ? [] : HAMSTERLEY_LANDMARKS_DATA;
-export const HAMSTERLEY_WOODLAND_POLYGONS: { lat: number; lng: number }[][] = SHOW_GUISBOROUGH
-  ? []
-  : HAMSTERLEY_WOODLAND_DATA;
-export const BEDBURN_BECK_STREAM: GeoPoint[] = SHOW_GUISBOROUGH ? [] : BEDBURN_BECK_STREAM_DATA;
-export const SPURLSWOOD_BECK_STREAM: GeoPoint[] = SHOW_GUISBOROUGH ? [] : SPURLSWOOD_BECK_STREAM_DATA;
-export const AYHOPE_BECK_STREAM: GeoPoint[] = SHOW_GUISBOROUGH ? [] : AYHOPE_BECK_STREAM_DATA;
-export const FOREST_DRIVE_ROAD: GeoPoint[] = SHOW_GUISBOROUGH ? [] : FOREST_DRIVE_ROAD_DATA;
-export const FOREST_ROAD_NETWORK: GeoPoint[][] = SHOW_GUISBOROUGH ? [] : FOREST_ROAD_NETWORK_DATA;
-export const HAMSTERLEY_TRAILS: Trail[] = SHOW_GUISBOROUGH ? GUISBOROUGH_TRAILS : HAMSTERLEY_TRAILS_DATA;
-export const BUILT_IN_DROP_IN_PINS: NavPin[] = SHOW_GUISBOROUGH
-  ? GUISBOROUGH_PINS
-  : BUILT_IN_DROP_IN_PINS_DATA;
-export const BASELINE_HAZARD_REPORTS: HazardReport[] = SHOW_GUISBOROUGH
-  ? []
-  : BASELINE_HAZARD_REPORTS_DATA;
-export const BASELINE_DIFFICULTY_VOTES: DifficultyVote[] = SHOW_GUISBOROUGH
-  ? []
-  : BASELINE_DIFFICULTY_VOTES_DATA;
+} = SHOW_GUISBOROUGH
+  ? GUISBOROUGH_BOUNDS
+  : OTHER_EXTENT
+    ? OTHER_EXTENT.bounds
+    : HAMSTERLEY_BOUNDS_DATA;
+export const FOREST_LANDMARKS: ForestLandmark[] = IS_HAMSTERLEY ? HAMSTERLEY_LANDMARKS_DATA : [];
+export const HAMSTERLEY_WOODLAND_POLYGONS: { lat: number; lng: number }[][] = IS_HAMSTERLEY
+  ? HAMSTERLEY_WOODLAND_DATA
+  : [];
+export const BEDBURN_BECK_STREAM: GeoPoint[] = IS_HAMSTERLEY ? BEDBURN_BECK_STREAM_DATA : [];
+export const SPURLSWOOD_BECK_STREAM: GeoPoint[] = IS_HAMSTERLEY ? SPURLSWOOD_BECK_STREAM_DATA : [];
+export const AYHOPE_BECK_STREAM: GeoPoint[] = IS_HAMSTERLEY ? AYHOPE_BECK_STREAM_DATA : [];
+export const FOREST_DRIVE_ROAD: GeoPoint[] = IS_HAMSTERLEY ? FOREST_DRIVE_ROAD_DATA : [];
+export const FOREST_ROAD_NETWORK: GeoPoint[][] = IS_HAMSTERLEY ? FOREST_ROAD_NETWORK_DATA : [];
+export const BASELINE_HAZARD_REPORTS: HazardReport[] = IS_HAMSTERLEY
+  ? BASELINE_HAZARD_REPORTS_DATA
+  : [];
+export const BASELINE_DIFFICULTY_VOTES: DifficultyVote[] = IS_HAMSTERLEY
+  ? BASELINE_DIFFICULTY_VOTES_DATA
+  : [];
 
 export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371;
