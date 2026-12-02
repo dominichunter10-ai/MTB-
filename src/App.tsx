@@ -286,48 +286,108 @@ function findNearbyTrails(
   return results.sort((a, b) => a.distanceM - b.distanceM).slice(0, 6);
 }
 
+function TrailRows({
+  rows,
+  onGo,
+  actionLabel,
+}: {
+  rows: NearbyTrail[];
+  onGo: (trail: Trail, point: { lat: number; lng: number }) => void;
+  actionLabel: string;
+}) {
+  return (
+    <ul className="space-y-1.5">
+      {rows.map(({ trail, distanceM, point }) => (
+        <li key={trail.id}>
+          <button
+            type="button"
+            onClick={() => onGo(trail, point)}
+            className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-white border border-[#DDE2DC] text-left flex items-center justify-between gap-2 cursor-pointer hover:bg-[#F1F2ED]"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: GRADE_META[trail.grade].color }}
+              />
+              <span className="text-xs font-semibold text-[#141A17] truncate">{trail.name}</span>
+            </span>
+            <span className="text-[11px] text-[#525E57] whitespace-nowrap">
+              {distanceM} m · {actionLabel}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function NearbyTrailsPanel({
   position,
-  currentTrailId,
+  currentTrail,
+  gpsOn,
+  onToggleGps,
   onGo,
 }: {
   position: { lat: number; lng: number } | null;
-  currentTrailId: string;
+  currentTrail: Trail;
+  gpsOn: boolean;
+  onToggleGps: () => void;
   onGo: (trail: Trail, point: { lat: number; lng: number }) => void;
 }) {
-  const nearby = useMemo(
-    () => (position ? findNearbyTrails(position, currentTrailId) : []),
-    [position, currentTrailId]
-  );
+  // Trails that start or cross within 80 m of where the current trail ends, so you can ride straight on.
+  const continuesInto = useMemo(() => {
+    const end = currentTrail.coordinates[currentTrail.coordinates.length - 1];
+    return end ? findNearbyTrails(end, currentTrail.id, 80) : [];
+  }, [currentTrail]);
+  const nearYou = useMemo(() => {
+    if (!gpsOn || !position) return [];
+    const already = new Set(continuesInto.map((r) => r.trail.id));
+    return findNearbyTrails(position, currentTrail.id).filter((r) => !already.has(r.trail.id));
+  }, [gpsOn, position, currentTrail.id, continuesInto]);
+
   return (
-    <div className="rounded-xl border border-[#DDE2DC] bg-[#FAFBF9] p-3">
-      <div className="text-xs font-semibold text-[#141A17] mb-2">Trails near you</div>
-      {!position ? (
-        <p className="text-xs text-[#525E57]">Switch on GPS to see trails you can drop into nearby.</p>
-      ) : nearby.length === 0 ? (
+    <div className="rounded-xl border border-[#DDE2DC] bg-[#FAFBF9] p-3 space-y-2">
+      <button
+        type="button"
+        onClick={onToggleGps}
+        aria-pressed={gpsOn}
+        className={`w-full min-h-[44px] rounded-xl border px-3 text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+          gpsOn
+            ? 'bg-[#16A34A] border-[#15803D] text-white'
+            : 'bg-white border-[#DDE2DC] text-[#141A17] hover:bg-[#F1F2ED]'
+        }`}
+      >
+        <span className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className={`w-2.5 h-2.5 rounded-full ${gpsOn ? 'bg-white animate-pulse' : 'bg-[#9CA3AF]'}`}
+          />
+          Trails near you
+        </span>
+        <span>{gpsOn ? 'GPS on · tap to turn off' : 'Tap to turn on GPS'}</span>
+      </button>
+
+      {continuesInto.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-semibold text-[#525E57]">
+            Ride straight on from {currentTrail.name}
+          </div>
+          <TrailRows rows={continuesInto} onGo={onGo} actionLabel="Drop in" />
+        </div>
+      )}
+
+      {gpsOn && !position && (
+        <p className="text-xs text-[#525E57]">Finding your position…</p>
+      )}
+      {gpsOn && position && nearYou.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-semibold text-[#525E57]">Near you now</div>
+          <TrailRows rows={nearYou} onGo={onGo} actionLabel="Go" />
+        </div>
+      )}
+      {gpsOn && position && nearYou.length === 0 && continuesInto.length === 0 && (
         <p className="text-xs text-[#525E57]">No other trails within 500 m.</p>
-      ) : (
-        <ul className="space-y-1.5">
-          {nearby.map(({ trail, distanceM, point }) => (
-            <li key={trail.id}>
-              <button
-                type="button"
-                onClick={() => onGo(trail, point)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-white border border-[#DDE2DC] text-left flex items-center justify-between gap-2 cursor-pointer hover:bg-[#F1F2ED]"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: GRADE_META[trail.grade].color }}
-                  />
-                  <span className="text-xs font-semibold text-[#141A17] truncate">{trail.name}</span>
-                </span>
-                <span className="text-[11px] text-[#525E57] whitespace-nowrap">{distanceM} m · Go</span>
-              </button>
-            </li>
-          ))}
-        </ul>
       )}
     </div>
   );
@@ -1420,6 +1480,30 @@ function MainApp() {
     setFitTrailTrigger((c) => c + 1);
     showToast(`Heading to ${trail.name}`);
   };
+
+  // When GPS comes on, put the next trail you can drop onto on the map as the navigation target.
+  const suggestedNextRef = useRef(false);
+  useEffect(() => {
+    if (gps.mode === 'idle') {
+      suggestedNextRef.current = false;
+      return;
+    }
+    if (suggestedNextRef.current || activeNavTarget || !gps.position) return;
+    const end = selectedTrail.coordinates[selectedTrail.coordinates.length - 1];
+    const ahead = end ? findNearbyTrails(end, selectedTrail.id, 80) : [];
+    const pick = ahead[0] ?? findNearbyTrails(gps.position, selectedTrail.id)[0];
+    suggestedNextRef.current = true;
+    if (!pick) return;
+    setActiveNavTarget({
+      id: `next-${pick.trail.id}`,
+      name: `Next: ${pick.trail.name}`,
+      kind: 'drop_in',
+      lat: pick.point.lat,
+      lng: pick.point.lng,
+      trailId: pick.trail.id,
+    });
+    showToast(`Next trail: ${pick.trail.name}`);
+  }, [gps.mode, gps.position, selectedTrail, activeNavTarget]);
 
   // Atomic Confirm Hazard Vote
   const handleConfirmHazard = async (hazard: HazardReport) => {
@@ -2520,7 +2604,9 @@ function MainApp() {
                 </button>
                 <NearbyTrailsPanel
                   position={gps.position}
-                  currentTrailId={selectedTrail.id}
+                  currentTrail={selectedTrail}
+                  gpsOn={gps.mode !== 'idle'}
+                  onToggleGps={() => (gps.mode === 'idle' ? gps.startLiveGps(false) : gps.stopGps())}
                   onGo={handleDropIntoTrail}
                 />
               </div>
