@@ -68,6 +68,7 @@ import {
   HAMSTERLEY_CENTER,
   HAMSTERLEY_TRAILS,
   IMPORTED_TRAIL_COUNT,
+  IMPORTED_TRAIL_IDS,
   HAZARD_TYPE_META,
   PIN_KIND_META,
   SURFACE_META,
@@ -110,7 +111,14 @@ import {
   removePendingSync,
 } from './lib/offlineStorage';
 import { buildTrailGpx, downloadTrailGpx } from './lib/gpxExport';
-import { clearImportedTrails, importGpxFiles } from './data/importedTrails';
+import {
+  analyseRecording,
+  clearImportedTrails,
+  importGpxFiles,
+  removeImportedTrail,
+  saveRecordedTrail,
+} from './data/importedTrails';
+import type { RecordedPoint, RecordingAnalysis } from './data/importedTrails';
 import {
   DifficultyVote,
   HazardReport,
@@ -148,6 +156,80 @@ async function startGoogleSignIn(): Promise<void> {
     return;
   }
   await signInWithCredential(auth, await getNativeGoogleCredential());
+}
+
+function RideTrailDialog({
+  trail,
+  analysis,
+  onUpdate,
+  onSaveNew,
+  onSkip,
+}: {
+  trail: Trail;
+  analysis: RecordingAnalysis;
+  onUpdate: () => void;
+  onSaveNew: (name: string) => void;
+  onSkip: () => void;
+}) {
+  const [name, setName] = useState(`${trail.name} (my ride)`);
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-3"
+      role="dialog"
+      aria-label="Use this ride for the trail line"
+    >
+      <div className="w-full max-w-md bg-white rounded-2xl p-4 space-y-3 max-h-[90vh] overflow-y-auto">
+        <h2 className="text-base font-bold text-[#141A17]">Use this ride for the trail line?</h2>
+        {analysis.eligible ? (
+          <p className="text-sm text-[#4B5A51]">
+            Your ride follows <strong>{trail.name}</strong> ({Math.round(analysis.onTrailPct * 100)}% of it on the
+            trail). New line: {analysis.lengthKm} km, saved line: {analysis.oldLengthKm} km, about{' '}
+            {analysis.avgOffsetM} m apart on average.
+          </p>
+        ) : (
+          <p className="text-sm text-[#4B5A51]">
+            Your ride didn't follow <strong>{trail.name}</strong> closely enough to update it. You can still save
+            it as a new trail.
+          </p>
+        )}
+        {analysis.eligible && (
+          <button
+            type="button"
+            onClick={onUpdate}
+            className="w-full min-h-[48px] rounded-xl bg-[#16A34A] text-white text-sm font-semibold cursor-pointer"
+          >
+            Update {trail.name} with my ride
+          </button>
+        )}
+        <div className="space-y-2">
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            aria-label="Name for the new trail"
+            className="w-full min-h-[44px] px-3 rounded-xl border border-[#DDE2DC] text-sm text-[#141A17]"
+          />
+          <button
+            type="button"
+            onClick={() => name.trim() && onSaveNew(name.trim())}
+            className="w-full min-h-[48px] rounded-xl bg-[#141A17] text-white text-sm font-semibold cursor-pointer"
+          >
+            Save as a new trail
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={onSkip}
+          className="w-full min-h-[44px] rounded-xl border border-[#DDE2DC] text-sm font-semibold text-[#141A17] cursor-pointer"
+        >
+          Skip
+        </button>
+        <p className="text-[11px] text-[#525E57]">
+          You can put the original line back any time with "Remove my version of this trail".
+        </p>
+      </div>
+    </div>
+  );
 }
 
 function TrailSearchOverlay({
@@ -542,6 +624,11 @@ function MainApp() {
   const [gradeFilter, setGradeFilter] = useState<TrailGrade | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [ridePrompt, setRidePrompt] = useState<{
+    trail: Trail;
+    analysis: RecordingAnalysis;
+    raw: RecordedPoint[];
+  } | null>(null);
   const [selectedTrailId, setSelectedTrailId] = useState<string>(
     'red-hamsterley-classic'
   );
@@ -1505,6 +1592,46 @@ function MainApp() {
     showToast(`Next trail: ${pick.trail.name}`);
   }, [gps.mode, gps.position, selectedTrail, activeNavTarget]);
 
+  // Keep a detailed GPS track while a live ride is being recorded, so it can correct the trail line afterwards.
+  const recordedTrackRef = useRef<RecordedPoint[]>([]);
+  useEffect(() => {
+    if (gps.isRecording) recordedTrackRef.current = [];
+  }, [gps.isRecording]);
+  useEffect(() => {
+    const p = gps.position;
+    if (!gps.isRecording || gps.mode !== 'live' || !p) return;
+    if (p.accuracy > 25) return;
+    const last = recordedTrackRef.current[recordedTrackRef.current.length - 1];
+    if (last) {
+      const dLat = (p.lat - last.lat) * 110574;
+      const dLng = (p.lng - last.lng) * 111320 * Math.cos((p.lat * Math.PI) / 180);
+      if (Math.hypot(dLat, dLng) < 3) return;
+    }
+    recordedTrackRef.current.push({ lat: p.lat, lng: p.lng, ele: p.ele });
+  }, [gps.position, gps.isRecording, gps.mode]);
+
+  const handleUseRide = (mode: 'replace' | 'new', name: string) => {
+    if (!ridePrompt) return;
+    try {
+      const points =
+        mode === 'replace' || ridePrompt.analysis.points.length >= 2
+          ? ridePrompt.analysis.points
+          : ridePrompt.raw;
+      saveRecordedTrail(
+        ACTIVE_FOREST_ID,
+        points,
+        mode === 'replace' ? ridePrompt.trail : null,
+        name,
+        HAMSTERLEY_TRAILS
+      );
+      showToast(mode === 'replace' ? 'Trail line updated from your ride' : 'Saved as a new trail');
+      window.setTimeout(() => window.location.reload(), 900);
+    } catch {
+      showToast('Could not save the trail on this device');
+    }
+    setRidePrompt(null);
+  };
+
   // Atomic Confirm Hazard Vote
   const handleConfirmHazard = async (hazard: HazardReport) => {
     if (hazard.isBaseline) {
@@ -1573,6 +1700,8 @@ function MainApp() {
 
   // Save Completed GPS Ride
   const handleSaveRide = async () => {
+    const wasLiveRide = gps.mode === 'live';
+    const recordedTrack = [...recordedTrackRef.current];
     const durationSec = Math.max(1, gps.elapsedSec);
     const distanceKm = Math.max(0.1, gps.distanceKm || 0.4);
     const avgSpeedKmh =
@@ -1592,6 +1721,13 @@ function MainApp() {
     };
 
     gps.stopGps();
+    if (wasLiveRide && recordedTrack.length >= 8) {
+      setRidePrompt({
+        trail: selectedTrail,
+        analysis: analyseRecording(recordedTrack, selectedTrail),
+        raw: recordedTrack,
+      });
+    }
     await cacheRideLog(newRide);
     setRides((prev) => [newRide, ...prev]);
 
@@ -2602,6 +2738,20 @@ function MainApp() {
                   <Navigation className="w-3.5 h-3.5 text-[#0F766E]" />
                   Share route for Kiox (GPX)
                 </button>
+                {IMPORTED_TRAIL_IDS.has(selectedTrail.id) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`Remove your version of ${selectedTrail.name}?`)) {
+                        removeImportedTrail(ACTIVE_FOREST_ID, selectedTrail.id);
+                        window.location.reload();
+                      }
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[#DDE2DC] bg-white text-xs font-semibold text-[#141A17] cursor-pointer hover:bg-[#F1F2ED]"
+                  >
+                    Remove my version of this trail
+                  </button>
+                )}
                 <NearbyTrailsPanel
                   position={gps.position}
                   currentTrail={selectedTrail}
@@ -3041,6 +3191,16 @@ function MainApp() {
           );
         })}
       </nav>
+
+      {ridePrompt && (
+        <RideTrailDialog
+          trail={ridePrompt.trail}
+          analysis={ridePrompt.analysis}
+          onUpdate={() => handleUseRide('replace', '')}
+          onSaveNew={(name) => handleUseRide('new', name)}
+          onSkip={() => setRidePrompt(null)}
+        />
+      )}
 
       {searchOpen && (
         <TrailSearchOverlay onClose={() => setSearchOpen(false)} onPick={handlePickSearchResult} />
