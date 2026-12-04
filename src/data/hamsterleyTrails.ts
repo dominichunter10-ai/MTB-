@@ -4377,6 +4377,7 @@ const BASE_TRAILS: Trail[] = SHOW_GUISBOROUGH
     : [];
 const IMPORTED_TRAILS: Trail[] = loadImportedTrails(ACTIVE_FOREST_ID);
 export const IMPORTED_TRAIL_COUNT = IMPORTED_TRAILS.length;
+export const IMPORTED_TRAIL_IDS: ReadonlySet<string> = new Set(IMPORTED_TRAILS.map((t) => t.id));
 export const HAMSTERLEY_TRAILS: Trail[] = mergeImportedTrails(BASE_TRAILS, IMPORTED_TRAILS);
 
 const BASE_PINS: NavPin[] = SHOW_GUISBOROUGH

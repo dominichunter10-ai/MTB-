@@ -275,3 +275,239 @@ export function extentOf(trails: Trail[]): {
     bounds: { minLat: minLat - 0.01, maxLat: maxLat + 0.01, minLng: minLng - 0.015, maxLng: maxLng + 0.015 },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Recorded rides: turn a GPS recording into a corrected or new trail line.
+// ---------------------------------------------------------------------------
+
+export interface RecordedPoint {
+  lat: number;
+  lng: number;
+  ele: number | null;
+}
+
+export interface RecordingAnalysis {
+  eligible: boolean;
+  points: RecordedPoint[];
+  onTrailPct: number;
+  coveragePct: number;
+  lengthKm: number;
+  oldLengthKm: number;
+  avgOffsetM: number;
+}
+
+type XY = [number, number];
+
+function project(lat0: number) {
+  const mPerDegLng = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  return (p: { lat: number; lng: number }): XY => [p.lng * mPerDegLng, p.lat * 110574];
+}
+
+function distToSegment(p: XY, a: XY, b: XY): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
+function distToLine(p: XY, line: XY[]): number {
+  if (line.length === 1) return Math.hypot(p[0] - line[0][0], p[1] - line[0][1]);
+  let best = Infinity;
+  for (let i = 0; i < line.length - 1; i++) {
+    const d = distToSegment(p, line[i], line[i + 1]);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function simplify(points: RecordedPoint[], toXY: (p: RecordedPoint) => XY, toleranceM: number): RecordedPoint[] {
+  if (points.length < 3) return points;
+  const xy = points.map(toXY);
+  const keep = new Array<boolean>(points.length).fill(false);
+  keep[0] = true;
+  keep[points.length - 1] = true;
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length > 0) {
+    const [from, to] = stack.pop() as [number, number];
+    let worst = -1;
+    let worstDist = toleranceM;
+    for (let i = from + 1; i < to; i++) {
+      const d = distToSegment(xy[i], xy[from], xy[to]);
+      if (d > worstDist) {
+        worstDist = d;
+        worst = i;
+      }
+    }
+    if (worst >= 0) {
+      keep[worst] = true;
+      stack.push([from, worst], [worst, to]);
+    }
+  }
+  return points.filter((_, i) => keep[i]);
+}
+
+// Averages neighbouring GPS fixes so jitter does not add false length to the line.
+function smooth(points: RecordedPoint[], radius = 3): RecordedPoint[] {
+  return points.map((p, i) => {
+    if (i === 0 || i === points.length - 1) return p;
+    const from = Math.max(0, i - radius);
+    const to = Math.min(points.length - 1, i + radius);
+    let lat = 0;
+    let lng = 0;
+    for (let j = from; j <= to; j++) {
+      lat += points[j].lat;
+      lng += points[j].lng;
+    }
+    const n = to - from + 1;
+    return { lat: lat / n, lng: lng / n, ele: p.ele };
+  });
+}
+
+function lengthKmOf(points: { lat: number; lng: number }[]): number {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    total += haversineKm(
+      { lat: points[i - 1].lat, lng: points[i - 1].lng, ele: 0 },
+      { lat: points[i].lat, lng: points[i].lng, ele: 0 }
+    );
+  }
+  return total;
+}
+
+const ON_TRAIL_M = 40;
+
+export function analyseRecording(raw: RecordedPoint[], trail: Trail): RecordingAnalysis {
+  const empty: RecordingAnalysis = {
+    eligible: false,
+    points: [],
+    onTrailPct: 0,
+    coveragePct: 0,
+    lengthKm: 0,
+    oldLengthKm: trail.distanceKm,
+    avgOffsetM: 0,
+  };
+  if (trail.coordinates.length < 2 || raw.length < 8) return empty;
+
+  const toXY = project(trail.coordinates[0].lat);
+  const trailXY = trail.coordinates.map(toXY);
+
+  // Keep only the stretch of the ride that is on the trail (drops the ride to and from it).
+  // Use the longest stretch of the ride that follows the trail, so a return leg on another track is dropped.
+  const near = raw.map((p) => distToLine(toXY(p), trailXY) <= ON_TRAIL_M);
+  let bestFrom = -1;
+  let bestTo = -1;
+  let runFrom = -1;
+  let gap = 0;
+  for (let i = 0; i <= near.length; i++) {
+    const isNear = i < near.length && near[i];
+    if (isNear) {
+      if (runFrom < 0) runFrom = i;
+      gap = 0;
+    } else if (runFrom >= 0) {
+      gap++;
+      if (gap > 3 || i === near.length) {
+        const runTo = i - gap;
+        if (runTo - runFrom > bestTo - bestFrom) {
+          bestFrom = runFrom;
+          bestTo = runTo;
+        }
+        runFrom = -1;
+        gap = 0;
+      }
+    }
+  }
+  if (bestFrom < 0 || bestTo - bestFrom < 5) return empty;
+  let pts = raw.slice(bestFrom, bestTo + 1);
+
+  // Match the direction of the saved trail.
+  const startXY = trailXY[0];
+  const endXY = trailXY[trailXY.length - 1];
+  const headXY = toXY(pts[0]);
+  const dToStart = Math.hypot(headXY[0] - startXY[0], headXY[1] - startXY[1]);
+  const dToEnd = Math.hypot(headXY[0] - endXY[0], headXY[1] - endXY[1]);
+  if (dToEnd < dToStart) pts = [...pts].reverse();
+
+  pts = simplify(smooth(pts), toXY, 3);
+  const ptsXY = pts.map(toXY);
+
+  const onTrailCount = ptsXY.filter((p) => distToLine(p, trailXY) <= ON_TRAIL_M).length;
+  const coveredCount = trailXY.filter((p) => distToLine(p, ptsXY) <= ON_TRAIL_M).length;
+  const onTrailPct = onTrailCount / ptsXY.length;
+  const coveragePct = coveredCount / trailXY.length;
+  const avgOffsetM =
+    ptsXY.reduce((sum, p) => sum + distToLine(p, trailXY), 0) / Math.max(1, ptsXY.length);
+
+  return {
+    eligible: onTrailPct >= 0.8 && coveragePct >= 0.7,
+    points: pts,
+    onTrailPct,
+    coveragePct,
+    lengthKm: Math.round(lengthKmOf(pts) * 100) / 100,
+    oldLengthKm: trail.distanceKm,
+    avgOffsetM: Math.round(avgOffsetM),
+  };
+}
+
+function upsertImported(forestId: string, trail: Trail): void {
+  const stored = loadImportedTrails(forestId);
+  const index = stored.findIndex((t) => t.id === trail.id);
+  if (index >= 0) stored[index] = trail;
+  else stored.push(trail);
+  saveImportedTrails(forestId, stored);
+}
+
+export function saveRecordedTrail(
+  forestId: string,
+  points: RecordedPoint[],
+  base: Trail | null,
+  newName: string,
+  existing: Trail[]
+): Trail {
+  if (!base) {
+    const track: ParsedTrack = {
+      name: newName,
+      points: points.map((p) => ({ lat: p.lat, lng: p.lng, ele: p.ele ?? 0 })),
+    };
+    const trail = buildImportedTrail(track, existing);
+    upsertImported(forestId, trail);
+    return trail;
+  }
+  const nearestEle = (p: RecordedPoint): number => {
+    let best = Infinity;
+    let ele = 0;
+    for (const c of base.coordinates) {
+      const d = (c.lat - p.lat) ** 2 + (c.lng - p.lng) ** 2;
+      if (d < best) {
+        best = d;
+        ele = c.ele;
+      }
+    }
+    return ele;
+  };
+  const coordinates = points.map((p) => ({ lat: round6(p.lat), lng: round6(p.lng), ele: nearestEle(p) }));
+  const distanceKm = Math.round(lengthKmOf(coordinates) * 100) / 100;
+  const first = coordinates[0];
+  const last = coordinates[coordinates.length - 1];
+  const trail: Trail = {
+    ...base,
+    distanceKm,
+    coordinates,
+    waypoints: [
+      { name: 'Start', lat: first.lat, lng: first.lng, instruction: 'Start of trail (from your recorded ride).', distFromStartKm: 0 },
+      { name: 'End', lat: last.lat, lng: last.lng, instruction: 'End of trail (from your recorded ride).', distFromStartKm: distanceKm },
+    ],
+  };
+  upsertImported(forestId, trail);
+  return trail;
+}
+
+export function removeImportedTrail(forestId: string, trailId: string): void {
+  try {
+    const remaining = loadImportedTrails(forestId).filter((t) => t.id !== trailId);
+    if (remaining.length === 0) clearImportedTrails(forestId);
+    else saveImportedTrails(forestId, remaining);
+  } catch {
+    // Nothing to remove if storage is unavailable.
+  }
+}
