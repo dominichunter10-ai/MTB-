@@ -232,6 +232,80 @@ function RideTrailDialog({
   );
 }
 
+interface LastFix {
+  lat: number;
+  lng: number;
+  t: number;
+}
+
+const lastFixKey = () => `mtb.lastFix.${ACTIVE_FOREST_ID}`;
+
+function loadLastFix(): LastFix | null {
+  try {
+    const raw = window.localStorage.getItem(lastFixKey());
+    if (!raw) return null;
+    const v = JSON.parse(raw) as Partial<LastFix>;
+    return typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.t === 'number'
+      ? { lat: v.lat, lng: v.lng, t: v.t }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastFix(fix: LastFix): void {
+  try {
+    window.localStorage.setItem(lastFixKey(), JSON.stringify(fix));
+  } catch {
+    // The position just won't be remembered if storage is unavailable.
+  }
+}
+
+function formatAgo(seconds: number): string {
+  if (seconds < 90) return `${Math.max(1, Math.round(seconds))} s ago`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min ago`;
+  if (seconds < 172800) return `${Math.round(seconds / 3600)} h ago`;
+  return `${Math.round(seconds / 86400)} days ago`;
+}
+
+function LastKnownCard({
+  fix,
+  nowMs,
+  signalLost,
+  onPointBack,
+}: {
+  fix: LastFix;
+  nowMs: number;
+  signalLost: boolean;
+  onPointBack: (fix: LastFix, nearestTrailId: string) => void;
+}) {
+  const nearest = useMemo(() => findNearbyTrails(fix, '', 1000)[0], [fix]);
+  return (
+    <div
+      className={`rounded-xl border p-3 space-y-2 ${
+        signalLost ? 'border-[#F59E0B] bg-[#FFFBEB]' : 'border-[#DDE2DC] bg-[#FAFBF9]'
+      }`}
+    >
+      <div className="text-xs font-semibold text-[#141A17]">
+        {signalLost ? 'GPS signal lost' : 'Last known position'}
+      </div>
+      <p className="text-xs text-[#525E57]">
+        Last fix {formatAgo(Math.max(0, (nowMs - fix.t) / 1000))}
+        {nearest
+          ? `, about ${nearest.distanceM} m from ${nearest.trail.name}.`
+          : ', no trail within 1 km.'}
+      </p>
+      <button
+        type="button"
+        onClick={() => onPointBack(fix, nearest ? nearest.trail.id : '')}
+        className="w-full min-h-[44px] rounded-xl border border-[#DDE2DC] bg-white text-xs font-semibold text-[#141A17] cursor-pointer hover:bg-[#F1F2ED]"
+      >
+        Point me back to it
+      </button>
+    </div>
+  );
+}
+
 function TrailSearchOverlay({
   onClose,
   onPick,
@@ -1610,6 +1684,39 @@ function MainApp() {
     recordedTrackRef.current.push({ lat: p.lat, lng: p.lng, ele: p.ele });
   }, [gps.position, gps.isRecording, gps.mode]);
 
+  // Remember the last GPS fix so you can find your way back if the signal drops out.
+  const [lastFix, setLastFix] = useState<LastFix | null>(() => loadLastFix());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    const p = gps.position;
+    if (gps.mode === 'idle' || !p) return;
+    const now = Date.now();
+    setLastFix((prev) => {
+      if (prev && now - prev.t < 5000) return prev;
+      const fix = { lat: p.lat, lng: p.lng, t: now };
+      saveLastFix(fix);
+      return fix;
+    });
+  }, [gps.position, gps.mode]);
+  const gpsSignalLost = gps.mode !== 'idle' && !!lastFix && nowMs - lastFix.t > 60000;
+  const showLastKnown = !!lastFix && (gps.mode === 'idle' || gpsSignalLost);
+
+  const handlePointBackToFix = (fix: LastFix, nearestTrailId: string) => {
+    setActiveNavTarget({
+      id: 'last-known-position',
+      name: 'Last known position',
+      kind: 'waypoint',
+      lat: fix.lat,
+      lng: fix.lng,
+      trailId: nearestTrailId || selectedTrail.id,
+    });
+    showToast('Pointing back to your last known position');
+  };
+
   const handleUseRide = (mode: 'replace' | 'new', name: string) => {
     if (!ridePrompt) return;
     try {
@@ -2751,6 +2858,14 @@ function MainApp() {
                   >
                     Remove my version of this trail
                   </button>
+                )}
+                {showLastKnown && lastFix && (
+                  <LastKnownCard
+                    fix={lastFix}
+                    nowMs={nowMs}
+                    signalLost={gpsSignalLost}
+                    onPointBack={handlePointBackToFix}
+                  />
                 )}
                 <NearbyTrailsPanel
                   position={gps.position}
