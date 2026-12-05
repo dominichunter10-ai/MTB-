@@ -23,6 +23,8 @@ import {
   mergeImportedPins,
   mergeImportedTrails,
 } from './importedTrails';
+import { HAMSTERLEY_TRAILFORKS_TRAILS } from './hamsterleyTrailforks';
+import { applyGradeOverrides } from './gradeOverrides';
 
 const HAMSTERLEY_CENTER_DATA = {
   lat: 54.666,
@@ -4373,17 +4375,29 @@ const GUISBOROUGH_TRAILS_COLOURED: Trail[] = GUISBOROUGH_TRAILS.map((t) =>
 const BASE_TRAILS: Trail[] = SHOW_GUISBOROUGH
   ? GUISBOROUGH_TRAILS_COLOURED
   : IS_HAMSTERLEY
-    ? HAMSTERLEY_TRAILS_DATA
+    ? HAMSTERLEY_TRAILFORKS_TRAILS
     : [];
 const IMPORTED_TRAILS: Trail[] = loadImportedTrails(ACTIVE_FOREST_ID);
 export const IMPORTED_TRAIL_COUNT = IMPORTED_TRAILS.length;
 export const IMPORTED_TRAIL_IDS: ReadonlySet<string> = new Set(IMPORTED_TRAILS.map((t) => t.id));
-export const HAMSTERLEY_TRAILS: Trail[] = mergeImportedTrails(BASE_TRAILS, IMPORTED_TRAILS);
+export const HAMSTERLEY_TRAILS: Trail[] = applyGradeOverrides(
+  mergeImportedTrails(BASE_TRAILS, IMPORTED_TRAILS)
+);
+
+// Hamsterley's start pins are rebuilt from the Trailforks lines; only the car park pins are kept.
+const HAMSTERLEY_TRAIL_IDS = new Set(HAMSTERLEY_TRAILFORKS_TRAILS.map((t) => t.id));
+const HAMSTERLEY_FIRST_TRAIL_ID = HAMSTERLEY_TRAILFORKS_TRAILS[0]?.id ?? '';
+const HAMSTERLEY_PINS: NavPin[] = mergeImportedPins(
+  BUILT_IN_DROP_IN_PINS_DATA.filter((p) => p.pinKind !== 'drop_in').map((p) =>
+    HAMSTERLEY_TRAIL_IDS.has(p.trailId) ? p : { ...p, trailId: HAMSTERLEY_FIRST_TRAIL_ID }
+  ),
+  HAMSTERLEY_TRAILFORKS_TRAILS
+);
 
 const BASE_PINS: NavPin[] = SHOW_GUISBOROUGH
   ? GUISBOROUGH_PINS
   : IS_HAMSTERLEY
-    ? BUILT_IN_DROP_IN_PINS_DATA
+    ? HAMSTERLEY_PINS
     : [];
 export const BUILT_IN_DROP_IN_PINS: NavPin[] = mergeImportedPins(BASE_PINS, IMPORTED_TRAILS);
 

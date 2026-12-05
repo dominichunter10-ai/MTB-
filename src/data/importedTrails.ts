@@ -45,6 +45,8 @@ function decodeXml(text: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
     .replace(/&amp;/g, '&')
     .trim();
 }
@@ -134,16 +136,37 @@ function thin(points: TrackPoint[], maxPoints = 1200): TrackPoint[] {
   return thinned;
 }
 
-function normaliseName(name: string): string {
+function plainName(name: string): string {
   return name
     .toLowerCase()
-    .replace(/\([^)]*\)/g, '')
+    .replace(/['\u2019`]s\b/g, '')
+    .replace(/['\u2019`]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
 
+// Name without any bracketed words, e.g. "Area 51 (Off-Piste)" becomes "area 51".
+function normaliseName(name: string): string {
+  return plainName(name.replace(/\([^)]*\)/g, ''));
+}
+
+// Matching order: exact name (brackets included), then exact name ignoring brackets, then a single
+// trail whose name contains this one as whole words (for example "Pike's Teeth" and
+// "Climb to Pike's Teeth"). More than one possible trail means no match.
+function findMatchingTrail(name: string, trails: Trail[]): Trail | undefined {
+  const full = plainName(name);
+  const exactFull = trails.find((t) => plainName(t.name) === full);
+  if (exactFull) return exactFull;
+  const core = normaliseName(name);
+  const exactCore = trails.find((t) => normaliseName(t.name) === core);
+  if (exactCore || core.length < 7) return exactCore;
+  const padded = ` ${core} `;
+  const partial = trails.filter((t) => ` ${normaliseName(t.name)} `.includes(padded));
+  return partial.length === 1 ? partial[0] : undefined;
+}
+
 function slug(name: string): string {
-  return normaliseName(name).replace(/\s+/g, '-') || 'trail';
+  return plainName(name).replace(/\s+/g, '-') || 'trail';
 }
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -160,7 +183,7 @@ export function buildImportedTrail(track: ParsedTrack, currentTrails: Trail[]): 
     { name: 'End', lat: last.lat, lng: last.lng, instruction: 'End of trail (from your GPX file).', distFromStartKm: distanceKm },
   ];
 
-  const match = currentTrails.find((t) => normaliseName(t.name) === normaliseName(track.name));
+  const match = findMatchingTrail(track.name, currentTrails);
   if (match) {
     const hasElevation = gain > 0 || loss > 0;
     return {
@@ -205,10 +228,22 @@ export async function importGpxFiles(
   const stored = loadImportedTrails(forestId);
   let working = [...currentTrails];
   let count = 0;
+  const allTracks: ParsedTrack[] = [];
   for (const file of files) {
     const text = await file.text();
-    const tracks = parseGpxTracks(text, file.name.replace(/\.gpx$/i, ''));
-    for (const track of tracks) {
+    allTracks.push(...parseGpxTracks(text, file.name.replace(/\.gpx$/i, '')));
+  }
+  // Two files with the same name are different trails: the longest keeps the name, the rest are numbered.
+  const seen = new Map<string, number>();
+  const ordered = [...allTracks].sort((a, b) => pathLengthKm(b.points) - pathLengthKm(a.points));
+  const renamed = ordered.map((track) => {
+    const key = plainName(track.name);
+    const times = (seen.get(key) ?? 0) + 1;
+    seen.set(key, times);
+    return times === 1 ? track : { ...track, name: `${track.name} ${times}` };
+  });
+  {
+    for (const track of renamed) {
       const trail = buildImportedTrail(track, working);
       working = working.some((t) => t.id === trail.id)
         ? working.map((t) => (t.id === trail.id ? trail : t))
