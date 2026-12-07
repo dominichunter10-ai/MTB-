@@ -39,6 +39,7 @@ import {
   List,
   LogIn,
   LogOut,
+  Menu,
   Map as MapIcon,
   MapPin,
   Navigation,
@@ -111,6 +112,7 @@ import {
   removePendingSync,
 } from './lib/offlineStorage';
 import { buildTrailGpx, downloadTrailGpx } from './lib/gpxExport';
+import type { TrailNameLabel } from './components/OfflineTopoMap';
 import {
   analyseRecording,
   clearImportedTrails,
@@ -330,7 +332,7 @@ function TrailSearchOverlay({
       onClick={onClose}
     >
       <div
-        className="ml-14 lg:ml-0 bg-white rounded-br-2xl shadow-lg p-3 max-h-[85vh] flex flex-col"
+        className="bg-white rounded-b-2xl shadow-lg p-3 max-h-[85vh] flex flex-col"
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -399,7 +401,8 @@ interface NearbyTrail {
 function findNearbyTrails(
   position: { lat: number; lng: number },
   excludeId: string,
-  radiusM = 500
+  radiusM = 500,
+  limit = 6
 ): NearbyTrail[] {
   const mPerDegLat = 110574;
   const mPerDegLng = 111320 * Math.cos((position.lat * Math.PI) / 180);
@@ -439,7 +442,7 @@ function findNearbyTrails(
       results.push({ trail, distanceM: Math.round(best), point: bestPoint });
     }
   }
-  return results.sort((a, b) => a.distanceM - b.distanceM).slice(0, 6);
+  return results.sort((a, b) => a.distanceM - b.distanceM).slice(0, limit);
 }
 
 function TrailRows({
@@ -483,12 +486,16 @@ function NearbyTrailsPanel({
   currentTrail,
   gpsOn,
   onToggleGps,
+  nameOn,
+  onToggleNames,
   onGo,
 }: {
   position: { lat: number; lng: number } | null;
   currentTrail: Trail;
   gpsOn: boolean;
   onToggleGps: () => void;
+  nameOn: boolean;
+  onToggleNames: () => void;
   onGo: (trail: Trail, point: { lat: number; lng: number }) => void;
 }) {
   // Trails that start or cross within 80 m of where the current trail ends, so you can ride straight on.
@@ -523,6 +530,19 @@ function NearbyTrailsPanel({
         </span>
         <span>{gpsOn ? 'GPS on · tap to turn off' : 'Tap to turn on GPS'}</span>
       </button>
+
+      {gpsOn && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={nameOn}
+          onClick={onToggleNames}
+          className="w-full min-h-[40px] rounded-lg border border-[#DDE2DC] bg-white px-3 text-xs font-semibold text-[#141A17] flex items-center justify-between cursor-pointer hover:bg-[#F1F2ED]"
+        >
+          <span>Name trails within 200 m on the map</span>
+          <span className={nameOn ? 'text-[#16A34A]' : 'text-[#9CA3AF]'}>{nameOn ? 'On' : 'Off'}</span>
+        </button>
+      )}
 
       {continuesInto.length > 0 && (
         <div className="space-y-1.5">
@@ -707,6 +727,9 @@ function MainApp() {
     'red-hamsterley-classic'
   );
   const [isTrailFocused, setIsTrailFocused] = useState<boolean>(true);
+  const [trailSheet, setTrailSheet] = useState<'closed' | 'peek' | 'full'>('closed');
+  const [mapPanel, setMapPanel] = useState<'layers' | 'key' | 'ride' | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [fitTrailTrigger, setFitTrailTrigger] = useState<number>(0);
   const [mapListTab, setMapListTab] = useState<'main' | 'off-piste'>('main');
   const [filterMapByTab, setFilterMapByTab] = useState<boolean>(false);
@@ -1234,11 +1257,13 @@ function MainApp() {
   const handleSelectTrailOnMap = useCallback((trailId: string) => {
     setSelectedTrailId(trailId);
     setIsTrailFocused(true);
+    setTrailSheet((current) => (current === 'closed' ? 'peek' : current));
   }, []);
 
   const handleFocusTrailFromUI = useCallback((trailId: string) => {
     setSelectedTrailId(trailId);
     setIsTrailFocused(true);
+    setTrailSheet((current) => (current === 'closed' ? 'peek' : current));
     setFitTrailTrigger((c) => c + 1);
   }, []);
 
@@ -1623,6 +1648,7 @@ function MainApp() {
     setIsTrailFocused(true);
     setFitTrailTrigger((c) => c + 1);
     setActiveTab('map');
+    setTrailSheet('peek');
     setSearchOpen(false);
     showToast(`Showing ${trail.name}`);
   };
@@ -1638,6 +1664,7 @@ function MainApp() {
     });
     setSelectedTrailId(trail.id);
     setIsTrailFocused(true);
+    setTrailSheet('peek');
     setFitTrailTrigger((c) => c + 1);
     showToast(`Heading to ${trail.name}`);
   };
@@ -1704,6 +1731,22 @@ function MainApp() {
   }, [gps.position, gps.mode]);
   const gpsSignalLost = gps.mode !== 'idle' && !!lastFix && nowMs - lastFix.t > 60000;
   const showLastKnown = !!lastFix && (gps.mode === 'idle' || gpsSignalLost);
+
+  // While GPS is on, name every trail within 200 m of the rider on the map (on a fire road or a trail).
+  const [nameNearbyTrails, setNameNearbyTrails] = useState(true);
+  const nameLabels = useMemo<TrailNameLabel[]>(() => {
+    if (!nameNearbyTrails || gps.mode === 'idle' || !gps.position) return [];
+    const visible = new Set(mapViewportTrails.map((t) => t.id));
+    return findNearbyTrails(gps.position, '', 200, 12)
+      .filter((r) => visible.has(r.trail.id))
+      .map((r) => ({
+        id: r.trail.id,
+        name: r.trail.name,
+        lat: r.point.lat,
+        lng: r.point.lng,
+        color: GRADE_META[r.trail.grade].color,
+      }));
+  }, [nameNearbyTrails, gps.mode, gps.position, mapViewportTrails]);
 
   const handlePointBackToFix = (fix: LastFix, nearestTrailId: string) => {
     setActiveNavTarget({
@@ -1905,8 +1948,17 @@ function MainApp() {
       )}
 
       {/* Top Bar Contract: Exactly 3 zones separated by gap-8 */}
+      {activeTab !== 'map' && (
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#DDE2DC]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            aria-label="Open menu"
+            onClick={() => setMenuOpen(true)}
+            className="w-10 h-10 shrink-0 rounded-lg border border-[#DDE2DC] flex items-center justify-center cursor-pointer lg:hidden"
+          >
+            <Menu className="w-5 h-5 text-[#141A17]" />
+          </button>
           {/* Zone 1: Single text element wordmark */}
           <a
             href="#top"
@@ -1976,10 +2028,11 @@ function MainApp() {
           </div>
         </div>
       </header>
+      )}
 
       {/* Subtle Toast / Auth Notice */}
       {(toastMessage || authNotice) && (
-        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-3">
+        <div className="relative z-40 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-3">
           <div
             className={`rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-3 border ${
               authNotice
@@ -2004,6 +2057,8 @@ function MainApp() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-5">
+        {activeTab !== 'map' && (
+          <>
         {/* Welcome / Mobile App Download + Skill Filter Strip */}
         <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
@@ -2059,8 +2114,11 @@ function MainApp() {
           </div>
         </section>
 
+          </>
+        )}
+
         {/* Colour Key Up Front */}
-        {activeTab !== 'offline' && (
+        {activeTab !== 'offline' && activeTab !== 'map' && (
           <TrailColourLegend
             activeGrade={gradeFilter}
             onSelectGrade={setGradeFilter}
@@ -2069,9 +2127,154 @@ function MainApp() {
 
         {/* TAB 1: TRAIL MAP & LIVE GPS TELEMETRY */}
         {activeTab === 'map' && (
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-5 items-stretch">
-            {/* Left Dominant Anchor: Interactive Map + GPS Cockpit */}
-            <div className="flex flex-col gap-4 min-w-0">
+          <>
+            {/* Full-screen map with every trail drawn in the background */}
+            <div className="fixed inset-0 z-0">
+              {/* Map Viewport */}
+              <div className="h-full w-full">
+                <GoogleTrailMap
+                  apiKey={GOOGLE_MAPS_API_KEY}
+                  isOnline={isOnline}
+                  quotaExceeded={quotaExceeded}
+                  mapStyleMode={mapLayer}
+                  trails={mapViewportTrails}
+                  selectedTrailId={trailSheet === 'closed' ? '__none__' : selectedTrail.id}
+                  hideSelectedCard
+                  isTrailFocused={isTrailFocused && trailSheet !== 'closed'}
+                  onToggleTrailFocus={() => setIsTrailFocused((v) => !v)}
+                  fitTrailTrigger={fitTrailTrigger}
+                  onSelectTrail={handleSelectTrailOnMap}
+                  hazards={allHazards}
+                  selectedHazardId={selectedHazardId}
+                  onSelectHazard={setSelectedHazardId}
+                  navPins={allNavPins}
+                  selectedPinId={selectedPinId}
+                  onSelectPin={setSelectedPinId}
+                  activeNavTarget={activeNavTarget}
+                  onNavigateToPin={handleNavigateToPin}
+                  onDeletePin={handleDeleteNavPin}
+                  currentUserId={user?.uid || null}
+                  gpsPosition={gps.position}
+                  breadCrumbs={gps.breadCrumbs}
+                  nameLabels={nameLabels}
+                  pickingMode={pickingMode}
+                  onCancelPickMode={() => setPickingMode(null)}
+                  onPickCoordinate={(lat, lng) => {
+                    const mode = pickingMode;
+                    setPickingMode(null);
+                    if (mode === 'nav-pin') {
+                      setPickedPinCoords({ lat, lng });
+                      setNavPinModalOpen(true);
+                    } else {
+                      setPickedCoords({ lat, lng });
+                      setReportModalOpen(true);
+                    }
+                  }}
+                />
+              </div>
+
+            </div>
+
+            {/* Floating search bar, menu and layers */}
+            <div
+              className="fixed inset-x-0 z-30 px-3 space-y-2 pointer-events-none"
+              style={{ top: 'calc(max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)) + 68px)' }}
+            >
+              <div className="pointer-events-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Open menu"
+                  onClick={() => setMenuOpen(true)}
+                  className="w-11 h-11 shrink-0 rounded-full bg-white shadow-md border border-[#DDE2DC] flex items-center justify-center cursor-pointer"
+                >
+                  <Menu className="w-5 h-5 text-[#141A17]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  className="flex-1 min-w-0 min-h-[44px] rounded-full bg-white shadow-md border border-[#DDE2DC] px-4 flex items-center gap-2 text-sm text-[#525E57] text-left cursor-pointer"
+                >
+                  <Search className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Search {ACTIVE_FOREST.name} trails</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Map layers"
+                  onClick={() => setMapPanel(mapPanel === 'layers' ? null : 'layers')}
+                  className="w-11 h-11 shrink-0 rounded-full bg-white shadow-md border border-[#DDE2DC] flex items-center justify-center cursor-pointer"
+                >
+                  <Layers className="w-5 h-5 text-[#141A17]" />
+                </button>
+              </div>
+
+              <div className="flex flex-col items-end gap-2">
+                <button
+                  type="button"
+                  aria-label="Ride and GPS"
+                  onClick={() => setMapPanel(mapPanel === 'ride' ? null : 'ride')}
+                  className={`pointer-events-auto w-11 h-11 rounded-full shadow-md border flex items-center justify-center cursor-pointer ${
+                    gps.mode !== 'idle'
+                      ? 'bg-[#16A34A] border-[#15803D] text-white'
+                      : 'bg-white border-[#DDE2DC] text-[#141A17]'
+                  }`}
+                >
+                  <Compass className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Trail colour key and filter"
+                  onClick={() => setMapPanel(mapPanel === 'key' ? null : 'key')}
+                  className="pointer-events-auto w-11 h-11 rounded-full bg-white shadow-md border border-[#DDE2DC] text-[11px] font-bold text-[#141A17] cursor-pointer"
+                >
+                  Key
+                </button>
+              </div>
+
+              {activeNavTarget && (
+                <div className="pointer-events-auto rounded-xl bg-[#141A17] text-white px-3 py-2 flex items-center justify-between gap-2 shadow-md">
+                  <span className="text-xs font-semibold truncate">Heading to {activeNavTarget.name}</span>
+                  <span className="flex items-center gap-3 shrink-0">
+                    <a
+                      href={directionsUrl(activeNavTarget.lat, activeNavTarget.lng)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-[#5EEAD4]"
+                    >
+                      Directions
+                    </a>
+                    <button
+                      type="button"
+                      aria-label="Clear target"
+                      onClick={() => setActiveNavTarget(null)}
+                      className="text-xs font-semibold text-white/80 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Popover: map layers or colour key */}
+            {(mapPanel === 'layers' || mapPanel === 'key') && (
+              <div
+                className="fixed inset-x-3 z-40 rounded-2xl bg-white shadow-xl border border-[#DDE2DC] p-3 space-y-2 max-h-[60dvh] overflow-y-auto"
+                style={{ top: 'calc(max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)) + 124px)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#141A17]">
+                    {mapPanel === 'layers' ? 'Map layers' : 'Trail colour key'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMapPanel(null)}
+                    className="min-h-[36px] px-3 rounded-lg border border-[#DDE2DC] text-xs font-semibold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+                {mapPanel === 'layers' ? (
+                  <div>
               {/* Map Layer Toolbar */}
               <div className="bg-white border border-[#DDE2DC] rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1 p-0.5 bg-[#F1F2ED] rounded-lg">
@@ -2135,6 +2338,29 @@ function MainApp() {
                 </div>
               </div>
 
+                  </div>
+                ) : (
+                  <TrailColourLegend activeGrade={gradeFilter} onSelectGrade={setGradeFilter} />
+                )}
+              </div>
+            )}
+
+            {/* Bottom sheet: ride, GPS and pins */}
+            {mapPanel === 'ride' && (
+              <div
+                className="fixed inset-x-0 bottom-0 z-40 rounded-t-2xl bg-white shadow-[0_-4px_24px_rgba(0,0,0,0.25)] max-h-[75dvh] overflow-y-auto p-3 space-y-3"
+                style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px))' }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-[#141A17]">Ride and GPS</span>
+                  <button
+                    type="button"
+                    onClick={() => setMapPanel(null)}
+                    className="min-h-[36px] px-3 rounded-lg border border-[#DDE2DC] text-xs font-semibold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
               {/* Quick Drop-In & Custom Navigation Pins Strip */}
               <div className="bg-white border border-[#DDE2DC] rounded-xl px-3 py-2 flex items-center gap-2 overflow-x-auto">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#525E57] whitespace-nowrap shrink-0">
@@ -2171,275 +2397,6 @@ function MainApp() {
                     </button>
                   );
                 })}
-              </div>
-
-              {/* Map Viewport */}
-              <div className="h-[420px] sm:h-[520px] lg:h-[560px]">
-                <GoogleTrailMap
-                  apiKey={GOOGLE_MAPS_API_KEY}
-                  isOnline={isOnline}
-                  quotaExceeded={quotaExceeded}
-                  mapStyleMode={mapLayer}
-                  trails={mapViewportTrails}
-                  selectedTrailId={selectedTrail.id}
-                  isTrailFocused={isTrailFocused}
-                  onToggleTrailFocus={() => setIsTrailFocused((v) => !v)}
-                  fitTrailTrigger={fitTrailTrigger}
-                  onSelectTrail={handleSelectTrailOnMap}
-                  hazards={allHazards}
-                  selectedHazardId={selectedHazardId}
-                  onSelectHazard={setSelectedHazardId}
-                  navPins={allNavPins}
-                  selectedPinId={selectedPinId}
-                  onSelectPin={setSelectedPinId}
-                  activeNavTarget={activeNavTarget}
-                  onNavigateToPin={handleNavigateToPin}
-                  onDeletePin={handleDeleteNavPin}
-                  currentUserId={user?.uid || null}
-                  gpsPosition={gps.position}
-                  breadCrumbs={gps.breadCrumbs}
-                  pickingMode={pickingMode}
-                  onCancelPickMode={() => setPickingMode(null)}
-                  onPickCoordinate={(lat, lng) => {
-                    const mode = pickingMode;
-                    setPickingMode(null);
-                    if (mode === 'nav-pin') {
-                      setPickedPinCoords({ lat, lng });
-                      setNavPinModalOpen(true);
-                    } else {
-                      setPickedCoords({ lat, lng });
-                      setReportModalOpen(true);
-                    }
-                  }}
-                />
-              </div>
-
-              {/* Bottom-of-Map Trail Browser: Main Trails vs Off-Piste Tabs */}
-              <div className="bg-white border border-[#DDE2DC] rounded-2xl overflow-hidden">
-                <div className="px-3 pt-3">
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-[#525E57] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder={`Search ${ACTIVE_FOREST.name} trails by name…`}
-                      aria-label="Search trails by name"
-                      className="w-full min-h-[44px] pl-10 pr-3 rounded-xl border border-[#DDE2DC] text-sm text-[#141A17] focus:outline-none focus:border-[#14B8A6]"
-                    />
-                  </div>
-                </div>
-                <div className="bg-[#FAFBF9] border-b border-[#E5E8E3] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div
-                    role="tablist"
-                    aria-label={`${ACTIVE_FOREST.name} main and off-piste trail lists`}
-                    className="inline-flex items-center gap-1.5 p-1 bg-[#EAECE5] rounded-xl"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mapListTab === 'main'}
-                      onClick={() => setMapListTab('main')}
-                      className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
-                        mapListTab === 'main'
-                          ? 'bg-[#141A17] text-white shadow-xs'
-                          : 'text-[#525E57] hover:text-[#141A17]'
-                      }`}
-                    >
-                      <span className="w-2.5 h-2.5 rounded-xs bg-[#16A34A] shrink-0" />
-                      <span>Main Trails</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-md text-[11px] font-mono tabular-nums ${
-                          mapListTab === 'main'
-                            ? 'bg-white/15 text-white'
-                            : 'bg-white text-[#141A17]'
-                        }`}
-                      >
-                        {mainTrailsList.length}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mapListTab === 'off-piste'}
-                      onClick={() => setMapListTab('off-piste')}
-                      className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
-                        mapListTab === 'off-piste'
-                          ? 'bg-[#141A17] text-white shadow-xs'
-                          : 'text-[#525E57] hover:text-[#141A17]'
-                      }`}
-                    >
-                      <span className="w-2.5 h-2.5 rounded-xs bg-[#DC2626] shrink-0" />
-                      <span>Off-Piste Trails</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-md text-[11px] font-mono tabular-nums ${
-                          mapListTab === 'off-piste'
-                            ? 'bg-white/15 text-white'
-                            : 'bg-white text-[#141A17]'
-                        }`}
-                      >
-                        {offPisteTrailsList.length}
-                      </span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    aria-pressed={filterMapByTab}
-                    onClick={() => setFilterMapByTab((prev) => !prev)}
-                    className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                      filterMapByTab
-                        ? 'bg-[#0F766E] text-white border-[#0F766E]'
-                        : 'bg-white text-[#141A17] border-[#DDE2DC] hover:bg-[#F1F2ED]'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    {filterMapByTab
-                      ? `Map: ${mapListTab === 'main' ? 'Main Only' : 'Off-Piste Only'}`
-                      : 'Focus Map on Tab'}
-                  </button>
-                </div>
-
-                {activeMapTabTrails.length === 0 ? (
-                  <div className="p-5 text-center space-y-2">
-                    <div className="text-sm font-semibold text-[#141A17]">
-                      No {mapListTab === 'main' ? 'Main' : 'Off-Piste'} trails match the current grade or search filter.
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSkillFilter('all');
-                        setGradeFilter('all');
-                        setCategoryFilter('all');
-                        setSearchQuery('');
-                      }}
-                      className="min-h-[40px] px-4 py-1.5 rounded-lg bg-[#141A17] text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Reset Filters
-                    </button>
-                  </div>
-                ) : (
-                  <div className="max-h-[300px] overflow-y-auto p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {activeMapTabTrails.map((trail) => {
-                      const gMeta = GRADE_META[trail.grade];
-                      const rating = trailRatings[trail.id];
-                      const isSelected = selectedTrail.id === trail.id;
-                      const dropInPin = dropInPinByTrailId[trail.id];
-                      const isNavLocked =
-                        Boolean(dropInPin) && activeNavTarget?.id === dropInPin?.id;
-
-                      return (
-                        <div
-                          key={trail.id}
-                          className={`rounded-xl border overflow-hidden transition-colors flex flex-col justify-between ${
-                            isSelected
-                              ? 'border-[#141A17] bg-[#FAFBF9]'
-                              : 'border-[#DDE2DC] bg-white hover:border-[#B9C1B8]'
-                          }`}
-                        >
-                          <div
-                            className="h-1.5 w-full"
-                            style={{ backgroundColor: gMeta.color }}
-                          />
-                          <div className="p-3 space-y-2">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <TrailGradeMarker grade={trail.grade} size="sm" />
-                                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#525E57]">
-                                    {trail.direction === 'downhill'
-                                      ? 'DH Only'
-                                      : trail.direction === 'two-way'
-                                        ? '2-Way'
-                                        : trail.category === 'official'
-                                          ? 'Main Loop'
-                                          : 'Off-Piste'}
-                                  </span>
-                                  {trail.trailforksRating && (
-                                    <span className="text-[11px] font-bold font-mono tabular-nums text-[#B45309]">
-                                      ★ {trail.trailforksRating.toFixed(1)}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-sm font-bold text-[#141A17] leading-snug mt-1">
-                                  {trail.name}
-                                </div>
-                                <div className="text-xs text-[#525E57]">
-                                  {trail.sector}
-                                </div>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <div className="text-xs font-bold font-mono tabular-nums text-[#141A17]">
-                                  {rating.liveDifficulty.toFixed(1)}/5
-                                </div>
-                                <div className="text-[10px] font-semibold text-[#525E57]">
-                                  {rating.statusLabel}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 text-xs text-[#525E57] font-mono tabular-nums pt-0.5">
-                              <span>
-                                {trail.distanceKm} km · +{trail.elevationGainM}m / -{trail.elevationLossM}m
-                              </span>
-                              {rating.activeHazardsCount > 0 && (
-                                <span className="inline-flex items-center gap-1 text-[#B45309] font-sans font-semibold">
-                                  <AlertTriangle className="w-3 h-3" />
-                                  {rating.activeHazardsCount} hazard
-                                  {rating.activeHazardsCount > 1 ? 's' : ''}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-2 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => handleFocusTrailFromUI(trail.id)}
-                                className={`flex-1 min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                                  isSelected && isTrailFocused
-                                    ? 'bg-[#141A17] text-white'
-                                    : 'bg-[#F1F2ED] text-[#141A17] hover:bg-[#E5E8E3]'
-                                }`}
-                              >
-                                {isSelected && isTrailFocused
-                                  ? 'Focused on Map'
-                                  : isSelected
-                                    ? 'Focus Trail'
-                                    : 'Show on Map'}
-                              </button>
-                              {dropInPin && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleNavigateToPin(dropInPin)}
-                                  className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
-                                    isNavLocked
-                                      ? 'bg-[#0F766E] text-white'
-                                      : 'border border-[#DDE2DC] bg-white text-[#141A17] hover:bg-[#FAFBF9]'
-                                  }`}
-                                >
-                                  <Compass className="w-3.5 h-3.5" />
-                                  {isNavLocked ? 'Locked' : 'Nav Pin'}
-                                </button>
-                              )}
-                              {dropInPin && (
-                                <a
-                                  href={directionsUrl(dropInPin.lat, dropInPin.lng)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer border border-[#DDE2DC] bg-white text-[#141A17] hover:bg-[#FAFBF9]"
-                                >
-                                  <Navigation className="w-3.5 h-3.5 text-[#0F766E]" />
-                                  Directions
-                                </a>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
 
               {/* GPS Live Ride Telemetry & Offline Bearing Strip */}
@@ -2595,10 +2552,39 @@ function MainApp() {
                   )
                 )}
               </div>
-            </div>
+              </div>
+            )}
 
+            {/* Bottom sheet: the trail you tapped */}
+            {trailSheet !== 'closed' && mapPanel !== 'ride' && (
+              <div
+                className="fixed inset-x-0 bottom-0 z-30 bg-white rounded-t-2xl shadow-[0_-4px_24px_rgba(0,0,0,0.2)] flex flex-col"
+                style={{ maxHeight: trailSheet === 'full' ? '88dvh' : '42dvh', paddingBottom: 'max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px))' }}
+              >
+                <div className="flex items-center justify-between px-3 pt-2 pb-1 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={trailSheet === 'full' ? 'Show less' : 'Show more'}
+                    onClick={() => setTrailSheet(trailSheet === 'full' ? 'peek' : 'full')}
+                    className="flex-1 flex justify-center py-2 cursor-pointer"
+                  >
+                    <span className="block w-10 h-1.5 rounded-full bg-[#CBD2CB]" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Close trail details"
+                    onClick={() => {
+                      setTrailSheet('closed');
+                      setIsTrailFocused(false);
+                    }}
+                    className="w-9 h-9 rounded-full border border-[#DDE2DC] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="overflow-y-auto">
             {/* Right Inspector Panel: Active Trail Details & Live Difficulty */}
-            <aside className="bg-white border border-[#DDE2DC] rounded-2xl p-5 flex flex-col justify-between gap-5">
+            <aside className="p-4 flex flex-col justify-between gap-5">
               <div className="space-y-4">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -2872,11 +2858,16 @@ function MainApp() {
                   currentTrail={selectedTrail}
                   gpsOn={gps.mode !== 'idle'}
                   onToggleGps={() => (gps.mode === 'idle' ? gps.startLiveGps(false) : gps.stopGps())}
+                  nameOn={nameNearbyTrails}
+                  onToggleNames={() => setNameNearbyTrails((v) => !v)}
                   onGo={handleDropIntoTrail}
                 />
               </div>
             </aside>
-          </div>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {/* TAB 2: TRAIL DIRECTORY (OFFICIAL + OFF-PISTE) */}
@@ -3267,45 +3258,87 @@ function MainApp() {
         )}
       </main>
 
-      {/* Mobile Bottom Thumb-Zone Tab Bar (< lg) — compact height */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="lg:hidden fixed left-0 top-1/2 -translate-y-1/2 z-30 w-14 rounded-r-2xl bg-white/95 backdrop-blur-md border border-l-0 border-[#DDE2DC] shadow-md flex flex-col py-1"
-      >
-        <button
-          type="button"
-          onClick={() => setSearchOpen(true)}
-          aria-label="Search trails"
-          className="min-h-[56px] w-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer text-[#525E57]"
-        >
-          <Search className="w-5 h-5" />
-          <span>Search</span>
-        </button>
-        {(
-          [
-            { id: 'map', label: 'Map', icon: MapIcon },
-            { id: 'trails', label: 'Trails', icon: List },
-            { id: 'hazards', label: 'Hazards', icon: AlertTriangle },
-            { id: 'offline', label: 'Offline', icon: WifiOff },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
+      {/* Menu drawer: Map, Trails, Hazards, Offline and sign in */}
+      {menuOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40" onClick={() => setMenuOpen(false)}>
+          <nav
+            aria-label="Main menu"
+            className="h-full w-72 max-w-[85vw] bg-white shadow-xl p-3 flex flex-col gap-1"
+            style={{
+              paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
+              paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-2 pt-2 pb-3 text-lg font-bold text-[#141A17] font-display">MTB Trails</div>
             <button
-              key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[56px] w-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
-                active ? 'text-[#D94E1F]' : 'text-[#525E57]'
-              }`}
+              onClick={() => {
+                setMenuOpen(false);
+                setSearchOpen(true);
+              }}
+              className="min-h-[48px] px-3 rounded-xl flex items-center gap-3 text-sm font-semibold text-[#141A17] cursor-pointer hover:bg-[#F1F2ED]"
             >
-              <Icon className="w-5 h-5" />
-              <span>{tab.label}</span>
+              <Search className="w-5 h-5" />
+              Search trails
             </button>
-          );
-        })}
-      </nav>
+            {(
+              [
+                { id: 'map', label: 'Map', icon: MapIcon },
+                { id: 'trails', label: 'Trails', icon: List },
+                { id: 'hazards', label: 'Hazards', icon: AlertTriangle },
+                { id: 'offline', label: 'Offline', icon: WifiOff },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setMenuOpen(false);
+                  }}
+                  className={`min-h-[48px] px-3 rounded-xl flex items-center gap-3 text-sm font-semibold cursor-pointer ${
+                    active ? 'bg-[#FDF0EB] text-[#D94E1F]' : 'text-[#141A17] hover:bg-[#F1F2ED]'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+            <div className="mt-auto pt-3 border-t border-[#E5E8E3]">
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    handleSignOut();
+                  }}
+                  className="w-full min-h-[48px] px-3 rounded-xl flex items-center gap-3 text-sm font-semibold text-[#141A17] cursor-pointer hover:bg-[#F1F2ED]"
+                >
+                  <LogOut className="w-5 h-5" />
+                  Sign out
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    handleSignIn();
+                  }}
+                  className="w-full min-h-[48px] px-3 rounded-xl flex items-center gap-3 text-sm font-semibold text-[#141A17] cursor-pointer hover:bg-[#F1F2ED]"
+                >
+                  <LogIn className="w-5 h-5" />
+                  Sign in to share with others
+                </button>
+              )}
+            </div>
+          </nav>
+        </div>
+      )}
 
       {ridePrompt && (
         <RideTrailDialog
@@ -3436,14 +3469,12 @@ export default function App() {
     <>
       <ForestTabs />
       {HAMSTERLEY_TRAILS.length > 0 ? (
-        <div className="pl-14 lg:pl-0">
-          <MainApp />
-        </div>
+        <MainApp />
       ) : (
         <NoTrailsYet />
       )}
       {(ACTIVE_FOREST_ID === 'guisborough' || IMPORTED_TRAIL_COUNT > 0) && (
-        <p className="bg-[#F4F6F3] pl-14 lg:pl-4 pr-4 pt-2 pb-8 text-center text-xs text-[#4B5A51]">
+        <p className="bg-[#F4F6F3] px-4 pt-2 pb-8 text-center text-xs text-[#4B5A51]">
           {ACTIVE_FOREST_ID === 'guisborough'
             ? 'Guisborough route data © OpenStreetMap contributors (ODbL). Grades are estimates. '
             : ''}
