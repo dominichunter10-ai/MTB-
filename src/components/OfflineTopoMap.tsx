@@ -27,7 +27,17 @@ import {
 } from '../data/hamsterleyTrails';
 import { GpsPosition, HazardReport, NavPin, NavTarget, Trail } from '../types/trail';
 
+export interface TrailNameLabel {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  color: string;
+}
+
 interface OfflineTopoMapProps {
+  hideSelectedCard?: boolean;
+  nameLabels?: TrailNameLabel[];
   trails: Trail[];
   selectedTrailId: string;
   onSelectTrail: (trailId: string) => void;
@@ -69,6 +79,8 @@ function distToSegmentSq(
 }
 
 export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
+  hideSelectedCard = false,
+  nameLabels = [] as TrailNameLabel[],
   trails,
   selectedTrailId,
   onSelectTrail,
@@ -458,6 +470,27 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
       }
     });
 
+    // 10b. Names of the trails near the rider
+    nameLabels.forEach((label) => {
+      const p = project(label.lat, label.lng);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = label.color;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+      ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.strokeText(label.name, p.x, p.y - 9);
+      ctx.fillStyle = '#141A17';
+      ctx.fillText(label.name, p.x, p.y - 9);
+      ctx.restore();
+    });
+
     // 11. Active Hazard Markers (unrelated hazards sink to clean small dots when trail is focused)
     hazards
       .filter((h) => h.status === 'active')
@@ -617,6 +650,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
     activeNavTarget,
     gpsPosition,
     breadCrumbs,
+    nameLabels,
   ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -738,7 +772,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
       />
 
       {/* Top-left Trail Focus HUD */}
-      {selectedTrail && !pickingMode && (
+      {selectedTrail && !pickingMode && !hideSelectedCard && (
         <div className="absolute top-3 left-3 right-3 sm:right-auto max-w-[360px] bg-white/95 backdrop-blur-sm border border-[#DDE2DC] rounded-xl px-3 py-2 text-xs text-[#141A17] shadow-sm z-10 flex flex-wrap items-center gap-2">
           <span
             className="w-2.5 h-2.5 rounded-xs shrink-0"

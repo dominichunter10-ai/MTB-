@@ -23,8 +23,11 @@ import {
 } from '../data/hamsterleyTrails';
 import { GpsPosition, HazardReport, NavPin, NavTarget, Trail } from '../types/trail';
 import { OfflineTopoMap } from './OfflineTopoMap';
+import type { TrailNameLabel } from './OfflineTopoMap';
 
 interface GoogleTrailMapProps {
+  hideSelectedCard?: boolean;
+  nameLabels?: TrailNameLabel[];
   apiKey: string;
   isOnline: boolean;
   quotaExceeded: boolean;
@@ -444,6 +447,8 @@ const InnerGoogleMap: React.FC<
   pickingMode,
   onCancelPickMode,
   onFallbackToOffline,
+  hideSelectedCard = false,
+  nameLabels = [] as TrailNameLabel[],
 }) => {
   const status = useApiLoadingStatus();
   const [localFitTrigger, setLocalFitTrigger] = useState(0);
@@ -494,6 +499,17 @@ const InnerGoogleMap: React.FC<
             isTrailFocused={isTrailFocused}
             onSelect={() => onSelectTrail(trail.id)}
           />
+        ))}
+
+        {nameLabels.map((label) => (
+          <AdvancedMarker key={`name-${label.id}`} position={{ lat: label.lat, lng: label.lng }} zIndex={60}>
+            <div
+              className="px-1.5 py-0.5 rounded bg-white/95 text-[10px] font-bold text-[#141A17] shadow"
+              style={{ border: `2px solid ${label.color}` }}
+            >
+              {label.name}
+            </div>
+          </AdvancedMarker>
         ))}
 
         {/* Focused Trail Start & End Markers */}
@@ -609,7 +625,7 @@ const InnerGoogleMap: React.FC<
       </GoogleMap>
 
       {/* Top-left Trail Focus HUD */}
-      {selectedTrail && !pickingMode && (
+      {selectedTrail && !pickingMode && !hideSelectedCard && (
         <div className="absolute top-3 left-3 right-14 sm:right-auto max-w-[340px] bg-white/95 backdrop-blur-sm border border-[#DDE2DC] rounded-xl px-3 py-2 text-xs text-[#141A17] shadow-sm z-10 flex flex-wrap items-center gap-2">
           <span
             className="w-2.5 h-2.5 rounded-xs shrink-0"
@@ -705,6 +721,8 @@ export const GoogleTrailMap: React.FC<GoogleTrailMapProps> = (props) => {
         onPickCoordinate={props.onPickCoordinate}
         pickingMode={props.pickingMode}
         onCancelPickMode={props.onCancelPickMode}
+        nameLabels={props.nameLabels}
+        hideSelectedCard={props.hideSelectedCard}
       />
     );
   }
@@ -734,6 +752,8 @@ export const GoogleTrailMap: React.FC<GoogleTrailMapProps> = (props) => {
         onPickCoordinate={props.onPickCoordinate}
         pickingMode={props.pickingMode}
         onCancelPickMode={props.onCancelPickMode}
+        nameLabels={props.nameLabels}
+        hideSelectedCard={props.hideSelectedCard}
         onFallbackToOffline={() => setMapsUnavailable(true)}
       />
     </APIProvider>
