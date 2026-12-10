@@ -12,8 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  AYHOPE_BECK_STREAM,
-  BEDBURN_BECK_STREAM,
+  FOREST_STREAMS,
   FOREST_DRIVE_ROAD,
   FOREST_LANDMARKS,
   FOREST_ROAD_NETWORK,
@@ -23,7 +22,6 @@ import {
   HAMSTERLEY_WOODLAND_POLYGONS,
   HAZARD_TYPE_META,
   PIN_KIND_META,
-  SPURLSWOOD_BECK_STREAM,
 } from '../data/hamsterleyTrails';
 import { GpsPosition, HazardReport, NavPin, NavTarget, Trail } from '../types/trail';
 
@@ -289,9 +287,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
       ctx.stroke();
     };
     ctx.save();
-    drawStream(BEDBURN_BECK_STREAM, 2.8);
-    drawStream(SPURLSWOOD_BECK_STREAM, 2.0);
-    drawStream(AYHOPE_BECK_STREAM, 1.6);
+    FOREST_STREAMS.forEach((stream, index) => drawStream(stream, index % 4 === 0 ? 2.4 : 1.6));
     ctx.restore();
 
     // 6. Forest Road Gravel Fire-Road Web & Main Forest Drive (recedes cleanly in Focus Mode)
