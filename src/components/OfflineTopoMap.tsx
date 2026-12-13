@@ -25,6 +25,10 @@ import {
 } from '../data/hamsterleyTrails';
 import { GpsPosition, HazardReport, NavPin, NavTarget, Trail } from '../types/trail';
 
+const MIN_ZOOM = 0.7;
+const MAX_ZOOM = 10;
+const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(z * 100) / 100));
+
 export interface TrailNameLabel {
   id: string;
   name: string;
@@ -107,6 +111,8 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   const [center, setCenter] = useState(HAMSTERLEY_CENTER);
   const [zoom, setZoom] = useState(1.0);
   const [size, setSize] = useState({ width: 900, height: 560 });
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
   const dragRef = useRef<{
     dragging: boolean;
     moved: boolean;
@@ -466,6 +472,44 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
       }
     });
 
+    // 10a. The tapped trail is always named; the rest are named as you zoom in
+    const tappedTrail = trails.find((t) => t.id === selectedTrailId);
+    if (tappedTrail && tappedTrail.coordinates.length > 1) {
+      const mid = tappedTrail.coordinates[Math.floor(tappedTrail.coordinates.length / 2)];
+      const p = project(mid.lat, mid.lng);
+      ctx.save();
+      ctx.font = '800 12px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.strokeText(tappedTrail.name, p.x, p.y - 10);
+      ctx.fillStyle = '#141A17';
+      ctx.fillText(tappedTrail.name, p.x, p.y - 10);
+      ctx.restore();
+    }
+    if (zoom >= 2) {
+      const placed: { x: number; y: number }[] = [];
+      const alreadyNamed = new Set(nameLabels.map((l) => l.id));
+      if (tappedTrail) alreadyNamed.add(tappedTrail.id);
+      ctx.save();
+      ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      for (const t of trails) {
+        if (alreadyNamed.has(t.id) || t.coordinates.length < 2) continue;
+        const mid = t.coordinates[Math.floor(t.coordinates.length / 2)];
+        const p = project(mid.lat, mid.lng);
+        if (p.x < 12 || p.y < 12 || p.x > size.width - 12 || p.y > size.height - 12) continue;
+        if (placed.some((q) => Math.abs(q.x - p.x) < 72 && Math.abs(q.y - p.y) < 13)) continue;
+        placed.push({ x: p.x, y: p.y });
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+        ctx.strokeText(t.name, p.x, p.y - 5);
+        ctx.fillStyle = '#141A17';
+        ctx.fillText(t.name, p.x, p.y - 5);
+      }
+      ctx.restore();
+    }
+
     // 10b. Names of the trails near the rider
     nameLabels.forEach((label) => {
       const p = project(label.lat, label.lng);
@@ -541,17 +585,27 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         isSelected ||
         isTarget;
 
+      // Only the trail you tapped shows its start. Every other trail is just a coloured line.
+      if (!isProminent) return;
+
       ctx.save();
-      if (!isProminent) {
-        // Subtle calm dot so map never gets swamped with 25 overlapping pin labels
-        ctx.globalAlpha = isTrailFocused ? 0.28 : 0.65;
+      if (pin.isBuiltIn && pin.pinKind === 'drop_in' && !isTarget && !isSelected) {
+        const startTrail = trails.find((t) => t.id === pin.trailId);
         ctx.beginPath();
-        ctx.arc(p.x, p.y, isTrailFocused ? 3.5 : 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = meta.color;
+        ctx.arc(p.x, p.y, 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = startTrail ? GRADE_META[startTrail.grade].color : meta.color;
         ctx.fill();
+        ctx.lineWidth = 3;
         ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 1.3;
         ctx.stroke();
+        ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+        ctx.strokeText('Start', p.x + 12, p.y);
+        ctx.fillStyle = '#141A17';
+        ctx.fillText('Start', p.x + 12, p.y);
         ctx.restore();
         return;
       }
@@ -649,7 +703,26 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
     nameLabels,
   ]);
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setZoom((z) => clampZoom(z * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, []);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size === 2) {
+      const [a, b] = Array.from(pointersRef.current.values()) as { x: number; y: number }[];
+      pinchRef.current = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom };
+      dragRef.current.dragging = false;
+      dragRef.current.moved = true;
+      return;
+    }
     dragRef.current = {
       dragging: true,
       moved: false,
@@ -660,6 +733,15 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (pinchRef.current && pointersRef.current.size >= 2) {
+      const [a, b] = Array.from(pointersRef.current.values()) as { x: number; y: number }[];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      setZoom(clampZoom((pinchRef.current.zoom * dist) / pinchRef.current.dist));
+      return;
+    }
     if (!dragRef.current.dragging) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
@@ -677,6 +759,12 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pinchRef.current) {
+      if (pointersRef.current.size < 2) pinchRef.current = null;
+      dragRef.current.dragging = false;
+      return;
+    }
     const wasClick = !dragRef.current.moved;
     dragRef.current.dragging = false;
     if (!wasClick) return;
@@ -759,6 +847,11 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={(e) => {
+          pointersRef.current.delete(e.pointerId);
+          pinchRef.current = null;
+          dragRef.current.dragging = false;
+        }}
         onPointerLeave={() => {
           dragRef.current.dragging = false;
         }}
@@ -935,7 +1028,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         )}
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.min(3.8, Math.round((z + 0.3) * 10) / 10))}
+          onClick={() => setZoom((z) => clampZoom(z * 1.4))}
           title="Zoom in"
           className="w-11 h-11 rounded-lg bg-white border border-[#DDE2DC] flex items-center justify-center text-[#141A17] hover:bg-[#FAFBF9] shadow-sm cursor-pointer"
         >
@@ -943,7 +1036,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.max(0.7, Math.round((z - 0.3) * 10) / 10))}
+          onClick={() => setZoom((z) => clampZoom(z / 1.4))}
           title="Zoom out"
           className="w-11 h-11 rounded-lg bg-white border border-[#DDE2DC] flex items-center justify-center text-[#141A17] hover:bg-[#FAFBF9] shadow-sm cursor-pointer"
         >

@@ -512,6 +512,20 @@ const InnerGoogleMap: React.FC<
           </AdvancedMarker>
         ))}
 
+        {isTrailFocused && selectedTrail && selectedTrail.coordinates.length > 1 && (
+          <AdvancedMarker
+            position={{
+              lat: selectedTrail.coordinates[Math.floor(selectedTrail.coordinates.length / 2)].lat,
+              lng: selectedTrail.coordinates[Math.floor(selectedTrail.coordinates.length / 2)].lng,
+            }}
+            zIndex={55}
+          >
+            <div className="px-2 py-0.5 rounded bg-white/95 text-[11px] font-extrabold text-[#141A17] shadow border border-[#141A17]">
+              {selectedTrail.name}
+            </div>
+          </AdvancedMarker>
+        )}
+
         {/* Focused Trail Start & End Markers */}
         {isTrailFocused && startCoord && (
           <AdvancedMarker
@@ -564,12 +578,13 @@ const InnerGoogleMap: React.FC<
           const isTarget = activeNavTarget?.id === pin.id;
           const isPinSelected = selectedPinId === pin.id;
           const keepProminent =
-            !isTrailFocused ||
-            pin.trailId === selectedTrailId ||
+            (isTrailFocused && pin.trailId === selectedTrailId) ||
             pin.pinKind === 'car_park' ||
             !pin.isBuiltIn ||
             isTarget ||
             isPinSelected;
+          // Only the trail you tapped shows its start. Every other trail is just a coloured line.
+          if (!keepProminent) return null;
 
           return (
             <NavPinMarkerWithInfo
