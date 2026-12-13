@@ -112,6 +112,7 @@ import {
   removePendingSync,
 } from './lib/offlineStorage';
 import { buildTrailGpx, downloadTrailGpx } from './lib/gpxExport';
+import { setLocalGrade } from './data/gradeOverrides';
 import type { TrailNameLabel } from './components/OfflineTopoMap';
 import {
   analyseRecording,
@@ -177,6 +178,7 @@ function RideTrailDialog({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-3"
+      style={{ paddingBottom: 'calc(var(--app-bottom-inset, 0px) + 0.75rem)' }}
       role="dialog"
       aria-label="Use this ride for the trail line"
     >
@@ -696,9 +698,23 @@ function formatTimeAgo(ms: number): string {
 
 function MainApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('map');
-  const [mapLayer, setMapLayer] = useState<MapLayerMode>(
-    GOOGLE_MAPS_API_KEY ? 'terrain' : 'offline-topo'
-  );
+  const [mapLayer, setMapLayer] = useState<MapLayerMode>(() => {
+    try {
+      const stored = window.localStorage.getItem('mtb.mapLayer');
+      if (stored === 'offline-topo') return 'offline-topo';
+      if (GOOGLE_MAPS_API_KEY && (stored === 'terrain' || stored === 'satellite')) return stored;
+    } catch {
+      // Fall through to the default.
+    }
+    return GOOGLE_MAPS_API_KEY ? 'terrain' : 'offline-topo';
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('mtb.mapLayer', mapLayer);
+    } catch {
+      // The choice just won't be remembered.
+    }
+  }, [mapLayer]);
   const [quotaExceeded, setQuotaExceeded] = useState(false);
 
   // Auth state
@@ -2129,7 +2145,7 @@ function MainApp() {
         {activeTab === 'map' && (
           <>
             {/* Full-screen map with every trail drawn in the background */}
-            <div className="fixed inset-0 z-0">
+            <div className="fixed inset-x-0 top-0 z-0" style={{ bottom: 'var(--app-bottom-inset, 0px)' }}>
               {/* Map Viewport */}
               <div className="h-full w-full">
                 <GoogleTrailMap
@@ -2348,8 +2364,8 @@ function MainApp() {
             {/* Bottom sheet: ride, GPS and pins */}
             {mapPanel === 'ride' && (
               <div
-                className="fixed inset-x-0 bottom-0 z-40 rounded-t-2xl bg-white shadow-[0_-4px_24px_rgba(0,0,0,0.25)] max-h-[75dvh] overflow-y-auto p-3 space-y-3"
-                style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px))' }}
+                className="fixed inset-x-0 z-40 rounded-t-2xl bg-white shadow-[0_-4px_24px_rgba(0,0,0,0.25)] max-h-[70dvh] overflow-y-auto p-3 space-y-3"
+                style={{ bottom: 'var(--app-bottom-inset, 0px)' }}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-[#141A17]">Ride and GPS</span>
@@ -2558,8 +2574,11 @@ function MainApp() {
             {/* Bottom sheet: the trail you tapped */}
             {trailSheet !== 'closed' && mapPanel !== 'ride' && (
               <div
-                className="fixed inset-x-0 bottom-0 z-30 bg-white rounded-t-2xl shadow-[0_-4px_24px_rgba(0,0,0,0.2)] flex flex-col"
-                style={{ maxHeight: trailSheet === 'full' ? '88dvh' : '42dvh', paddingBottom: 'max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px))' }}
+                className="fixed inset-x-0 z-30 bg-white rounded-t-2xl shadow-[0_-4px_24px_rgba(0,0,0,0.2)] flex flex-col"
+                style={{
+                  maxHeight: trailSheet === 'full' ? 'calc(85dvh - var(--app-bottom-inset, 0px))' : '42dvh',
+                  bottom: 'var(--app-bottom-inset, 0px)',
+                }}
               >
                 <div className="flex items-center justify-between px-3 pt-2 pb-1 shrink-0">
                   <button
@@ -2585,6 +2604,29 @@ function MainApp() {
                 <div className="overflow-y-auto">
             {/* Right Inspector Panel: Active Trail Details & Live Difficulty */}
             <aside className="p-4 flex flex-col justify-between gap-5">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-[#525E57]">Trail colour (as Trailforks shows it)</div>
+                    <div className="flex gap-2">
+                      {(['green', 'blue', 'red', 'black', 'yellow'] as TrailGrade[]).map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          aria-label={`Set ${selectedTrail.name} to ${g}`}
+                          aria-pressed={selectedTrail.grade === g}
+                          onClick={() => {
+                            setLocalGrade(selectedTrail.name, g);
+                            showToast('Colour saved');
+                            window.setTimeout(() => window.location.reload(), 600);
+                          }}
+                          className="flex-1 min-h-[40px] rounded-lg cursor-pointer"
+                          style={{
+                            backgroundColor: GRADE_META[g].color,
+                            border: selectedTrail.grade === g ? '3px solid #141A17' : '3px solid transparent',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
               <div className="space-y-4">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -3266,7 +3308,7 @@ function MainApp() {
             className="h-full w-72 max-w-[85vw] bg-white shadow-xl p-3 flex flex-col gap-1"
             style={{
               paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
-              paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+              paddingBottom: 'calc(var(--app-bottom-inset, 0px) + 0.75rem)',
             }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -3464,7 +3506,35 @@ function NoTrailsYet() {
   );
 }
 
+// Phone navigation bars (back, home, recents) can sit on top of the app. Measure how much room to leave
+// at the bottom; if the phone does not report it, leave a safe gap on Android.
+function useBottomInset() {
+  useEffect(() => {
+    const apply = () => {
+      const probe = document.createElement('div');
+      probe.style.cssText =
+        'position:fixed;bottom:0;left:0;height:0;visibility:hidden;padding-bottom:max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px))';
+      document.body.appendChild(probe);
+      const measured = parseFloat(window.getComputedStyle(probe).paddingBottom) || 0;
+      probe.remove();
+      const inset =
+        Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
+          ? Math.max(measured, 48)
+          : measured;
+      document.documentElement.style.setProperty('--app-bottom-inset', `${inset}px`);
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    window.addEventListener('orientationchange', apply);
+    return () => {
+      window.removeEventListener('resize', apply);
+      window.removeEventListener('orientationchange', apply);
+    };
+  }, []);
+}
+
 export default function App() {
+  useBottomInset();
   return (
     <>
       <ForestTabs />
