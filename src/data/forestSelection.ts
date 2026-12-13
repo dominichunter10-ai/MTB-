@@ -16,6 +16,7 @@ const BUILT_IN_FORESTS: ForestOption[] = [
   { id: 'hamsterley', name: 'Hamsterley', area: 'County Durham' },
   { id: 'guisborough', name: 'Guisborough', area: 'North Yorkshire' },
   { id: 'kielder', name: 'Kielder', area: 'Northumberland' },
+  { id: 'killburn', name: 'Killburn', area: 'North Yorkshire' },
 ];
 
 const ACTIVE_KEY = 'mtb.activeForest';

@@ -24,6 +24,19 @@ import {
   mergeImportedTrails,
 } from './importedTrails';
 import { HAMSTERLEY_TRAILFORKS_TRAILS } from './hamsterleyTrailforks';
+import {
+  HAMSTERLEY_DRIVE,
+  HAMSTERLEY_ROADS,
+  HAMSTERLEY_STREAMS,
+  HAMSTERLEY_WOODS,
+} from './hamsterleyBaseMap';
+import {
+  KILLBURN_BOUNDS,
+  KILLBURN_CENTER,
+  KILLBURN_ROADS,
+  KILLBURN_STREAMS,
+  KILLBURN_WOODS,
+} from './killburnBaseMap';
 import { applyGradeOverrides } from './gradeOverrides';
 
 const HAMSTERLEY_CENTER_DATA = {
@@ -4366,6 +4379,7 @@ const BASELINE_DIFFICULTY_VOTES_DATA: DifficultyVote[] = [
 // plus any trails imported from GPX files on this device.
 const SHOW_GUISBOROUGH = ACTIVE_FOREST_ID === 'guisborough';
 const IS_HAMSTERLEY = ACTIVE_FOREST_ID === 'hamsterley';
+const IS_KILLBURN = ACTIVE_FOREST_ID === 'killburn';
 
 // Guisborough's off-piste routes have no known grade, so they show in yellow rather than a grade colour.
 const GUISBOROUGH_TRAILS_COLOURED: Trail[] = GUISBOROUGH_TRAILS.map((t) =>
@@ -4402,11 +4416,14 @@ const BASE_PINS: NavPin[] = SHOW_GUISBOROUGH
 export const BUILT_IN_DROP_IN_PINS: NavPin[] = mergeImportedPins(BASE_PINS, IMPORTED_TRAILS);
 
 // Forests without built-in data (Kielder) take their map area from the imported trails.
-const OTHER_EXTENT = !SHOW_GUISBOROUGH && !IS_HAMSTERLEY ? extentOf(HAMSTERLEY_TRAILS) : null;
+const OTHER_EXTENT =
+  !SHOW_GUISBOROUGH && !IS_HAMSTERLEY && !IS_KILLBURN ? extentOf(HAMSTERLEY_TRAILS) : null;
 
 export const HAMSTERLEY_CENTER: { lat: number; lng: number } = SHOW_GUISBOROUGH
   ? GUISBOROUGH_CENTER
-  : OTHER_EXTENT
+  : IS_KILLBURN
+    ? KILLBURN_CENTER
+    : OTHER_EXTENT
     ? OTHER_EXTENT.center
     : HAMSTERLEY_CENTER_DATA;
 export const HAMSTERLEY_BOUNDS: {
@@ -4416,18 +4433,36 @@ export const HAMSTERLEY_BOUNDS: {
   maxLng: number;
 } = SHOW_GUISBOROUGH
   ? GUISBOROUGH_BOUNDS
-  : OTHER_EXTENT
+  : IS_KILLBURN
+    ? KILLBURN_BOUNDS
+    : OTHER_EXTENT
     ? OTHER_EXTENT.bounds
     : HAMSTERLEY_BOUNDS_DATA;
-export const FOREST_LANDMARKS: ForestLandmark[] = IS_HAMSTERLEY ? HAMSTERLEY_LANDMARKS_DATA : [];
-export const HAMSTERLEY_WOODLAND_POLYGONS: { lat: number; lng: number }[][] = IS_HAMSTERLEY
-  ? HAMSTERLEY_WOODLAND_DATA
+// Landmarks whose old positions sit 200 m or more from any real road are left out until they are checked.
+const DOUBTFUL_LANDMARKS = new Set(['Visitor Centre & Trailhead', 'Root 666 / Upper Pines Mast']);
+export const FOREST_LANDMARKS: ForestLandmark[] = IS_HAMSTERLEY
+  ? HAMSTERLEY_LANDMARKS_DATA.filter((l) => !DOUBTFUL_LANDMARKS.has(l.name))
   : [];
-export const BEDBURN_BECK_STREAM: GeoPoint[] = IS_HAMSTERLEY ? BEDBURN_BECK_STREAM_DATA : [];
-export const SPURLSWOOD_BECK_STREAM: GeoPoint[] = IS_HAMSTERLEY ? SPURLSWOOD_BECK_STREAM_DATA : [];
-export const AYHOPE_BECK_STREAM: GeoPoint[] = IS_HAMSTERLEY ? AYHOPE_BECK_STREAM_DATA : [];
-export const FOREST_DRIVE_ROAD: GeoPoint[] = IS_HAMSTERLEY ? FOREST_DRIVE_ROAD_DATA : [];
-export const FOREST_ROAD_NETWORK: GeoPoint[][] = IS_HAMSTERLEY ? FOREST_ROAD_NETWORK_DATA : [];
+export const HAMSTERLEY_WOODLAND_POLYGONS: { lat: number; lng: number }[][] = IS_HAMSTERLEY
+  ? HAMSTERLEY_WOODS
+  : IS_KILLBURN
+    ? KILLBURN_WOODS
+    : [];
+// Streams now come from OpenStreetMap, as a list. The three old named streams are kept empty.
+export const FOREST_STREAMS: GeoPoint[][] = IS_HAMSTERLEY
+  ? HAMSTERLEY_STREAMS
+  : IS_KILLBURN
+    ? KILLBURN_STREAMS
+    : [];
+export const BEDBURN_BECK_STREAM: GeoPoint[] = [];
+export const SPURLSWOOD_BECK_STREAM: GeoPoint[] = [];
+export const AYHOPE_BECK_STREAM: GeoPoint[] = [];
+export const FOREST_DRIVE_ROAD: GeoPoint[] = IS_HAMSTERLEY ? HAMSTERLEY_DRIVE : [];
+export const FOREST_ROAD_NETWORK: GeoPoint[][] = IS_HAMSTERLEY
+  ? HAMSTERLEY_ROADS
+  : IS_KILLBURN
+    ? KILLBURN_ROADS
+    : [];
 export const BASELINE_HAZARD_REPORTS: HazardReport[] = IS_HAMSTERLEY
   ? BASELINE_HAZARD_REPORTS_DATA
   : [];
