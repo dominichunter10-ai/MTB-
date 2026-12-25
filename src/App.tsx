@@ -36,6 +36,7 @@ import {
   Download,
   Flag,
   Layers,
+  LocateFixed,
   List,
   LogIn,
   LogOut,
@@ -745,6 +746,7 @@ function MainApp() {
   const [isTrailFocused, setIsTrailFocused] = useState<boolean>(true);
   const [trailSheet, setTrailSheet] = useState<'closed' | 'peek' | 'full'>('closed');
   const [mapPanel, setMapPanel] = useState<'layers' | 'key' | 'ride' | null>(null);
+  const [followMe, setFollowMe] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [fitTrailTrigger, setFitTrailTrigger] = useState<number>(0);
   const [mapListTab, setMapListTab] = useState<'main' | 'off-piste'>('main');
@@ -1748,6 +1750,45 @@ function MainApp() {
   const gpsSignalLost = gps.mode !== 'idle' && !!lastFix && nowMs - lastFix.t > 60000;
   const showLastKnown = !!lastFix && (gps.mode === 'idle' || gpsSignalLost);
 
+  // Follow me switches back on each time GPS is switched on.
+  useEffect(() => {
+    if (gps.mode !== 'idle') setFollowMe(true);
+  }, [gps.mode]);
+
+  // Keep the screen awake while GPS is on, where the phone allows it.
+  useEffect(() => {
+    if (gps.mode === 'idle') return;
+    type WakeLockSentinelLike = { release: () => Promise<void> };
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+    };
+    let lock: WakeLockSentinelLike | null = null;
+    let cancelled = false;
+    const request = async () => {
+      try {
+        if (!nav.wakeLock) return;
+        const sentinel = await nav.wakeLock.request('screen');
+        if (cancelled) {
+          void sentinel.release();
+          return;
+        }
+        lock = sentinel;
+      } catch {
+        // The screen may still turn off on phones that refuse the request.
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void request();
+    };
+    void request();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      if (lock) void lock.release();
+    };
+  }, [gps.mode]);
+
   // While GPS is on, name every trail within 200 m of the rider on the map (on a fire road or a trail).
   const [nameNearbyTrails, setNameNearbyTrails] = useState(true);
   const nameLabels = useMemo<TrailNameLabel[]>(() => {
@@ -2173,6 +2214,8 @@ function MainApp() {
                   gpsPosition={gps.position}
                   breadCrumbs={gps.breadCrumbs}
                   nameLabels={nameLabels}
+                  followPosition={followMe && gps.mode !== 'idle'}
+                  onUserPan={() => setFollowMe(false)}
                   pickingMode={pickingMode}
                   onCancelPickMode={() => setPickingMode(null)}
                   onPickCoordinate={(lat, lng) => {
@@ -2244,6 +2287,21 @@ function MainApp() {
                 >
                   Key
                 </button>
+                {gps.mode !== 'idle' && (
+                  <button
+                    type="button"
+                    aria-label="Follow me"
+                    aria-pressed={followMe}
+                    onClick={() => setFollowMe((v) => !v)}
+                    className={`pointer-events-auto w-11 h-11 rounded-full shadow-md border flex items-center justify-center cursor-pointer ${
+                      followMe
+                        ? 'bg-[#2563EB] border-[#1D4ED8] text-white'
+                        : 'bg-white border-[#DDE2DC] text-[#141A17]'
+                    }`}
+                  >
+                    <LocateFixed className="w-5 h-5" />
+                  </button>
+                )}
               </div>
 
               {activeNavTarget && (
